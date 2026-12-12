@@ -1,7 +1,5 @@
 """One function per use case. Routers call these; these call the store and the simulator."""
 
-from typing import Any
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -13,6 +11,7 @@ from app.models.race_crud_models import (
     RaceListOut,
     RaceSummaryOut,
     SimulateIn,
+    SimulateOut,
     StintOut,
 )
 from app.services import race_store
@@ -79,7 +78,7 @@ async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: i
 
 async def simulate_race(
     session: AsyncSession, cache: ModelCache, season: int, rnd: int, body: SimulateIn
-) -> dict[str, Any]:
+) -> SimulateOut:
     model = await _load(session, cache, season, rnd)
     try:
         model.race.driver(body.driver)
@@ -89,6 +88,7 @@ async def simulate_race(
         ) from None
     stints = [Stint(s.compound.upper(), s.start_lap, s.end_lap) for s in body.stints]
     try:
-        return simulate(model, body.driver, stints)
+        result = simulate(model, body.driver, stints)
     except StrategyError as e:
         raise DomainError(ErrorCode.INVALID_STRATEGY, str(e)) from None
+    return SimulateOut.model_validate(result)
