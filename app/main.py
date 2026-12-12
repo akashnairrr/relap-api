@@ -18,7 +18,7 @@ from . import db
 FIRST_SEASON = 2018
 DATA_NOTE = ("Races before 2018 are left out: lap-by-lap tyre data only exists from the 2018 season on.")
 
-app = FastAPI(title="Strategy what-if simulator", version=db.ENGINE_VERSION)
+app = FastAPI(title="ReLap API", version=db.ENGINE_VERSION)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(","),

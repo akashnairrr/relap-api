@@ -1,6 +1,6 @@
-# Strategy what-if simulator: backend (private)
+# ReLap: backend (private)
 
-Pick a past race (2018 onward), change one driver's tyre strategy, and see how the race would have gone, lap by lap, next to what really happened. This repo is the Python side: the simulator engine, the FastAPI API and the FastF1 data job. The Next.js site is in `f1-strategy-simulator-web`.
+Pick a past race (2018 onward), change one driver's tyre strategy, and see how the race would have gone, lap by lap, next to what really happened. This repo is the Python side: the simulator engine, the FastAPI API and the FastF1 data job. The Next.js site is in `relap-web`.
 
 Races before 2018 are left out: lap-by-lap tyre data only exists from 2018.
 
