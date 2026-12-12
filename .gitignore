@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.fastf1-cache/
+node_modules/
+.next/
+frontend/out/
+*.log
+.pytest_cache/

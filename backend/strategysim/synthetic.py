@@ -1,0 +1,146 @@
+"""A made-up demo race with known numbers, for tests and for working on the
+site without FastF1 data. Drivers and teams are fictional."""
+from __future__ import annotations
+
+import numpy as np
+
+from .model import GREEN, SC, DriverData, Lap, RaceData
+
+TRUE_PARAMS = {
+    "fuel_per_lap": -0.06,
+    "offset": {"SOFT": -0.7, "MEDIUM": 0.0, "HARD": 0.45},
+    "deg": {"SOFT": 0.11, "MEDIUM": 0.06, "HARD": 0.035},
+    "pit_in": 5.0,
+    "pit_out": 17.0,
+}
+
+NAMES = [
+    ("ARL", "Ana Arlington", "Vector"), ("BEC", "Tomas Becker", "Vector"),
+    ("CAS", "Luca Castell", "Orbit"), ("DUV", "Mia Duval", "Orbit"),
+    ("EKS", "Jon Eksund", "Helix"), ("FAR", "Sami Farah", "Helix"),
+    ("GOR", "Iris Gorman", "Pulse"), ("HAN", "Kenji Hanada", "Pulse"),
+    ("IVE", "Nils Iversen", "Strata"), ("JAL", "Rosa Jalil", "Strata"),
+    ("KOV", "Petr Kovac", "Delta Nine"), ("LIN", "Mei Lin", "Delta Nine"),
+    ("MOR", "Diego Mora", "Kestrel"), ("NOV", "Eva Novak", "Kestrel"),
+    ("OKA", "Ade Okafor", "Lumen"), ("PRI", "Ravi Prior", "Lumen"),
+    ("QUI", "Lea Quinn", "Aster"), ("ROS", "Ben Rossi", "Aster"),
+    ("SAN", "Ines Santos", "Corvid"), ("TAN", "Ola Tanaka", "Corvid"),
+]
+
+TOTAL_LAPS = 52
+SC_LAPS = {30, 31, 32}
+
+
+def _strategies(rng: np.random.Generator) -> list[list[tuple[str, int]]]:
+    """Each strategy is a list of (compound, last lap of stint)."""
+    plans = []
+    for i in range(len(NAMES)):
+        kind = i % 4
+        if kind == 0:
+            stop = int(rng.integers(15, 21))
+            plans.append([("SOFT", stop), ("HARD", TOTAL_LAPS)])
+        elif kind == 1:
+            stop = int(rng.integers(22, 30))
+            plans.append([("MEDIUM", stop), ("HARD", TOTAL_LAPS)])
+        elif kind == 2:
+            a = int(rng.integers(13, 17))
+            b = int(rng.integers(33, 38))
+            plans.append([("SOFT", a), ("MEDIUM", b), ("SOFT", TOTAL_LAPS)])
+        else:
+            plans.append([("MEDIUM", 30), ("HARD", TOTAL_LAPS)])  # stops under the SC
+    return plans
+
+
+def make_demo_race(seed: int = 7) -> RaceData:
+    rng = np.random.default_rng(seed)
+    tp = TRUE_PARAMS
+    n = len(NAMES)
+    base = 90.0 + 0.12 * np.arange(n) + rng.normal(0, 0.05, n)
+    plans = _strategies(rng)
+    dnf = {"KOV": 18}
+
+    # Per-driver per-lap state.
+    state = []
+    for i in range(n):
+        comp, age, pin, pout, stint = {}, {}, set(), set(), {}
+        start = 1
+        for s_idx, (c, end) in enumerate(plans[i]):
+            for lap in range(start, end + 1):
+                comp[lap] = c
+                age[lap] = (2 if s_idx == 0 else 1) + lap - start
+                stint[lap] = s_idx + 1
+            if end < TOTAL_LAPS:
+                pin.add(end)
+                pout.add(end + 1)
+            start = end + 1
+        state.append((comp, age, pin, pout, stint))
+
+    times = {i: {} for i in range(n)}
+    held = {i: {} for i in range(n)}
+    # Lap 1: staggered start.
+    for i in range(n):
+        times[i][1] = 100.0 + 0.3 * i + abs(rng.normal(0, 0.15))
+    for lap in range(2, TOTAL_LAPS + 1):
+        order = sorted((times[i][lap - 1], i) for i in range(n) if lap - 1 in times[i])
+        prev_t = None
+        prev_i = None
+        for t_prev, i in order:
+            code = NAMES[i][0]
+            if code in dnf and lap > dnf[code]:
+                continue
+            comp, age, pin, pout, _ = state[i]
+            if lap in SC_LAPS:
+                step = 125.0 + rng.normal(0, 0.1)
+                step += 0.5 * ((tp["pit_in"] if lap in pin else 0) + (tp["pit_out"] if lap in pout else 0))
+            else:
+                step = (base[i] + tp["fuel_per_lap"] * lap + tp["offset"][comp[lap]]
+                        + tp["deg"][comp[lap]] * age[lap] + rng.normal(0, 0.2))
+                step += tp["pit_in"] if lap in pin else 0.0
+                step += tp["pit_out"] if lap in pout else 0.0
+                if lap - 1 in SC_LAPS:
+                    step += 2.0  # restart lap
+            t = t_prev + step
+            pitting = lap in pin or lap in pout
+            if prev_t is not None and not pitting:
+                if lap in SC_LAPS:
+                    gap = 0.9
+                    t = max(t, prev_t + 0.3)
+                    if lap == max(SC_LAPS):
+                        t = min(t, prev_t + gap)
+                elif t < prev_t + 0.3:
+                    ahead_step = prev_t - times[prev_i][lap - 1]
+                    if ahead_step - step < 0.8:
+                        t = prev_t + 0.4
+                        held[i][lap] = prev_i
+            times[i][lap] = t
+            prev_t, prev_i = t, i
+
+    leader_finish = min(times[i][TOTAL_LAPS] for i in range(n) if TOTAL_LAPS in times[i])
+    drivers = []
+    for i in range(n):
+        code, name, team = NAMES[i]
+        comp, age, pin, pout, stint = state[i]
+        laps = []
+        for lap in sorted(times[i]):
+            laps.append(Lap(
+                lap=lap, time=round(times[i][lap], 3), compound=comp[lap], tyre_age=age[lap],
+                stint=stint[lap], pit_in=lap in pin, pit_out=lap in pout,
+                status=SC if lap in SC_LAPS else GREEN, accurate=True,
+            ))
+            if times[i][lap] >= leader_finish:
+                break
+        drivers.append(DriverData(code=code, name=name, team=team, grid=i + 1,
+                                  finish_position=None, status="", laps=laps))
+
+    # Official-style classification.
+    rows = sorted(drivers, key=lambda d: (-d.laps_completed, d.laps[-1].time))
+    for pos, d in enumerate(rows, start=1):
+        if d.code in dnf:
+            d.status = "Gearbox"
+            d.finish_position = pos
+        else:
+            behind = TOTAL_LAPS - d.laps_completed
+            d.status = "Finished" if behind == 0 else f"+{behind} Lap{'s' if behind > 1 else ''}"
+            d.finish_position = pos
+    return RaceData(season=0, round=1, event_name="Demo Grand Prix", circuit="Demo Circuit",
+                    total_laps=TOTAL_LAPS, drivers=drivers, is_demo=True)
