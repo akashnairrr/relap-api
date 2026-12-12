@@ -18,6 +18,7 @@ FastAPI + Postgres backend for ReLap, an F1 tyre and pit strategy what-if simula
 - **models/**: `*_models.py` are SQLAlchemy tables; `*_crud_models.py` are request and response schemas.
 - **errors/**: `ErrorCode` enum and the handlers that turn errors into `{detail, code, params, request_id}`.
 - **scripts/precompute.py**: the data job. The API never calls FastF1.
+- **services/refit.py**: refits stored races from their stored lap data when `ENGINE_VERSION` changes; runs in the background on API start.
 
 ## Rules
 
@@ -25,6 +26,7 @@ FastAPI + Postgres backend for ReLap, an F1 tyre and pit strategy what-if simula
 - loguru for logging, no `print` outside `app/scripts`.
 - No `# noqa` or `# type: ignore` to get green: fix the code. mypy runs in strict mode.
 - Every schema change gets an Alembic migration.
+- Bump `ENGINE_VERSION` when the engine's output changes (stored races are refitted on start), and `LOADER_VERSION` when the FastF1 conversion changes (races must be reloaded with `precompute season`).
 - Tests hit a real Postgres, not mocks.
 - With no strategy change, a simulation must return the real race exactly (`test_unchanged_run_is_the_real_race`).
 - Tests use made-up races with known numbers (`app/tests/synthetic.py`); there's no demo race in the app.

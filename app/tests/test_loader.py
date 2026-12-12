@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from app.services.fastf1_loader import session_to_race
-from app.services.simulator import build_model
+from app.services.simulator import LOADER_VERSION, build_model
 from app.tests.synthetic import make_test_race
 
 pytestmark = pytest.mark.unit
@@ -69,5 +69,16 @@ def test_session_to_race_round_trip():
         assert [lap.compound for lap in a.laps] == [lap.compound for lap in b.laps]
         for la, lb in zip(a.laps, b.laps, strict=True):
             assert abs(la.time - lb.time) < 1e-3
+    assert race.non_starters == []
+    assert race.loader_version == LOADER_VERSION
     model = build_model(race)
     assert model.quality["baseline"]["max_time_error"] == 0.0
+
+
+def test_a_driver_in_the_result_with_no_laps_is_kept_as_a_non_starter():
+    fake = FakeSession(make_test_race())
+    extra = {"Abbreviation": "DNS", "FullName": "Dee Enness", "TeamName": "Backmarker", "Status": "Did not start"}
+    fake.results = pd.concat([fake.results, pd.DataFrame([extra])], ignore_index=True)
+    race = session_to_race(fake, season=2021)
+    assert [d.code for d in race.drivers if d.code == "DNS"] == []
+    assert [(n.code, n.status) for n in race.non_starters] == [("DNS", "Did not start")]

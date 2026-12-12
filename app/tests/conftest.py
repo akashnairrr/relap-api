@@ -6,6 +6,7 @@ import os
 from collections.abc import AsyncIterator
 
 os.environ["ENVIRONMENT"] = "test"
+os.environ["REFIT_ON_START"] = "false"  # tests call the refit themselves
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://sim:sim@localhost:5433/relap_test")
 
 import pytest
@@ -19,7 +20,7 @@ from app.lib.db import make_engine, make_sessionmaker
 from app.lib.lifespan import lifespan
 from app.main import app
 from app.services import race_store
-from app.services.simulator import build_model
+from app.services.simulator import NonStarter, build_model
 from app.tests.synthetic import make_test_race
 
 
@@ -37,6 +38,7 @@ async def database() -> AsyncIterator[None]:
     engine = make_engine(get_settings())
     async with make_sessionmaker(engine)() as session:
         race = make_test_race()
+        race.non_starters = [NonStarter(code="DNS", name="Dee Enness", team="Backmarker", status="Did not start")]
         await race_store.upsert_race(session, season=2021, rnd=1, event_name=race.event_name)
         await race_store.save_model(session, 2021, 1, build_model(race), None)
         await race_store.upsert_race(session, season=2021, rnd=2, event_name="Failed Grand Prix")

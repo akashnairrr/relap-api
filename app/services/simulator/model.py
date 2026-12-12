@@ -73,6 +73,20 @@ class DriverData:
 
 
 @dataclass
+class NonStarter:
+    """A driver in the official result with no laps in the timing data, so there's no race to change for them."""
+
+    code: str
+    name: str
+    team: str
+    status: str  # official result status, e.g. "Did not start"; "No lap data" when the result gives none
+
+
+# Bump when session_to_race changes what it builds, so `precompute season` reloads races built by an older loader.
+LOADER_VERSION = 2
+
+
+@dataclass
 class RaceData:
     season: int
     round: int
@@ -81,6 +95,8 @@ class RaceData:
     total_laps: int
     drivers: list[DriverData]
     unknown_tyre_share: float = 0.0  # share of laps with no tyre data
+    non_starters: list[NonStarter] = field(default_factory=list)
+    loader_version: int = 1  # races stored before the version was recorded count as 1
 
     def driver(self, code: str) -> DriverData:
         for d in self.drivers:
@@ -163,6 +179,9 @@ class RaceModel:
     def from_dict(data: dict[str, Any]) -> RaceModel:
         r = data["race"]
         drivers = [DriverData(**{**d, "laps": [Lap(**lap) for lap in d["laps"]]}) for d in r["drivers"]]
+        non_starters = [NonStarter(**n) for n in r.get("non_starters", [])]
         # Models stored before the demo race was dropped still carry is_demo.
-        race = RaceData(**{**{k: v for k, v in r.items() if k != "is_demo"}, "drivers": drivers})
+        race = RaceData(
+            **{**{k: v for k, v in r.items() if k != "is_demo"}, "drivers": drivers, "non_starters": non_starters}
+        )
         return RaceModel(race=race, params=FitParams(**data["params"]), quality=data["quality"])

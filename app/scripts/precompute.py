@@ -2,7 +2,10 @@
 
     python -m app.scripts.precompute schedule 2018 2026    fill the race list
     python -m app.scripts.precompute race 2021 Spain       fit one race (round number or name)
-    python -m app.scripts.precompute season 2021           fit every finished race in a season
+    python -m app.scripts.precompute season 2021           fit every finished race in a season that isn't
+                                                           already fitted by this engine and loader (--force: all)
+    python -m app.scripts.precompute refit                 refit races fitted by an older engine, from the
+                                                           stored race data (no FastF1, no network)
 
 Create the tables first with `alembic upgrade head`. FastF1 needs internet access to its data
 servers the first time a race loads; after that its cache serves it.
@@ -21,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.lib.db import make_engine, make_sessionmaker
 from app.services import race_store
-from app.services.simulator import RaceModel, build_model
+from app.services.refit import refit_stale
+from app.services.simulator import LOADER_VERSION, RaceModel, build_model
 
 
 def report(model: RaceModel) -> str:
@@ -114,11 +118,12 @@ async def fit_race(
     return True
 
 
-async def fit_season(session: AsyncSession, season: int) -> int:
+async def fit_season(session: AsyncSession, season: int, *, force: bool = False) -> int:
     from app.services.fastf1_loader import load_schedule as fetch_schedule
 
     today = dt.datetime.now(dt.UTC).date()
-    done = 0
+    current = set() if force else await race_store.current_rounds(session, season, LOADER_VERSION)
+    done = skipped = 0
     for e in fetch_schedule(season):
         await race_store.upsert_race(
             session,
@@ -132,8 +137,11 @@ async def fit_season(session: AsyncSession, season: int) -> int:
         await session.commit()
         if e["race_date"] is not None and e["race_date"] >= today:
             continue
+        if e["round"] in current:
+            skipped += 1
+            continue
         done += await fit_race(session, season, e["round"])
-    print(f"{done} races fitted for {season}.")
+    print(f"{done} races fitted for {season}." + (f" {skipped} were already up to date." if skipped else ""))
     return done
 
 
@@ -151,6 +159,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     r.add_argument("--allow-unknown-tyres", action="store_true")
     se = sub.add_parser("season")
     se.add_argument("season", type=int)
+    se.add_argument("--force", action="store_true", help="load races that are already up to date again too")
+    sub.add_parser("refit")
     return ap.parse_args(argv)
 
 
@@ -158,8 +168,14 @@ async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
     from app.services.fastf1_loader import enable_cache
 
-    enable_cache(args.cache or settings.FASTF1_CACHE)
     engine = make_engine(settings)
+    if args.cmd == "refit":
+        try:
+            print(f"{await refit_stale(make_sessionmaker(engine))} races refitted.")
+        finally:
+            await engine.dispose()
+        return 0
+    enable_cache(args.cache or settings.FASTF1_CACHE)
     try:
         async with make_sessionmaker(engine)() as session:
             if args.cmd == "schedule":
@@ -171,7 +187,7 @@ async def run(args: argparse.Namespace) -> int:
                 )
                 return 0 if ok else 1
             else:
-                await fit_season(session, args.season)
+                await fit_season(session, args.season, force=args.force)
     finally:
         await engine.dispose()
     return 0

@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
     FASTF1_CACHE: Path = ROOT / ".fastf1-cache"
     MODEL_CACHE_SIZE: int = Field(32, ge=1)
+    # On start, refit in the background any race fitted by an older engine, from its stored race data
+    REFIT_ON_START: bool = True
 
     @model_validator(mode="after")
     def _check(self) -> "Settings":

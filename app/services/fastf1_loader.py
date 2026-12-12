@@ -15,7 +15,19 @@ import fastf1
 import pandas as pd
 from fastf1.core import Session
 
-from app.services.simulator.model import GREEN, RED, SC, UNKNOWN_COMPOUNDS, VSC, YELLOW, DriverData, Lap, RaceData
+from app.services.simulator.model import (
+    GREEN,
+    LOADER_VERSION,
+    RED,
+    SC,
+    UNKNOWN_COMPOUNDS,
+    VSC,
+    YELLOW,
+    DriverData,
+    Lap,
+    NonStarter,
+    RaceData,
+)
 
 FIRST_SEASON = 2018
 
@@ -121,9 +133,34 @@ def session_to_race(session: RaceSession, season: int) -> RaceData:
         circuit=str(event.get("Location", "")),
         total_laps=total_laps,
         drivers=drivers,
+        non_starters=_non_starters(results, {d.code for d in drivers}),
+        loader_version=LOADER_VERSION,
     )
     race.unknown_tyre_share = unknown / total
     return race
+
+
+def _non_starters(results: pd.DataFrame, with_laps: set[str]) -> list[NonStarter]:
+    """Drivers in the official result with no laps in the timing data: usually they didn't start."""
+    out = []
+    for _, r in results.iterrows():
+        code = _text(r, "Abbreviation", "")
+        if not code or code in with_laps:
+            continue
+        out.append(
+            NonStarter(
+                code=code,
+                name=_text(r, "FullName", code),
+                team=_text(r, "TeamName", ""),
+                status=_text(r, "Status", "No lap data"),
+            )
+        )
+    return out
+
+
+def _text(r: pd.Series, key: str, default: str) -> str:
+    v = r.get(key)
+    return default if v is None or pd.isna(v) or not str(v).strip() else str(v)
 
 
 def _driver(code: str, dl: pd.DataFrame, r: pd.Series | None, t0: float, status_by_lap: dict[int, str]) -> DriverData:

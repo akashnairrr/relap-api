@@ -50,6 +50,8 @@ class DriverOut(BaseModel):
     laps: int
     real_stints: list[StintOut]
     compounds_run: list[str]
+    # False for a driver with no laps to change (didn't start, or no timing data); status says why
+    can_change: bool = True
 
 
 class ModelNumbersOut(BaseModel):

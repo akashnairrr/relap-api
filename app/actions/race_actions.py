@@ -57,8 +57,24 @@ async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: i
             laps=d.laps_completed,
             real_stints=[StintOut(**s) for s in real_stints(d)],
             compounds_run=p.driver_compounds.get(d.code, []),
+            can_change=d.laps_completed > 0,
         )
         for d in r.drivers
+    ]
+    drivers += [
+        DriverOut(
+            code=n.code,
+            name=n.name,
+            team=n.team,
+            grid=None,
+            official_position=None,
+            status=n.status,
+            laps=0,
+            real_stints=[],
+            compounds_run=[],
+            can_change=False,
+        )
+        for n in r.non_starters
     ]
     drivers.sort(key=lambda x: (x.official_position is None, x.official_position or 99))
     return RaceDetailOut(
@@ -89,6 +105,11 @@ async def simulate_race(
     try:
         model.race.driver(body.driver)
     except KeyError:
+        if any(n.code == body.driver for n in model.race.non_starters):
+            raise DomainError(
+                ErrorCode.INVALID_STRATEGY,
+                f"{body.driver} has no laps in this race, so there's no race to change for them.",
+            ) from None
         raise DomainError(
             ErrorCode.DRIVER_NOT_IN_RACE, f"{body.driver} didn't start this race.", {"driver": body.driver}
         ) from None

@@ -33,9 +33,26 @@ async def test_race_list_says_why_a_race_cant_be_picked(client: AsyncClient):
 async def test_race_detail(client: AsyncClient):
     detail = (await client.get("/api/races/2021/1")).json()
     assert detail["total_laps"] == 52
-    assert len(detail["drivers"]) == 20
+    assert len(detail["drivers"]) == 21
     assert detail["compounds"] == ["SOFT", "MEDIUM", "HARD"]
     assert detail["estimated_compounds"] == []
+
+
+async def test_a_driver_with_no_laps_is_listed_but_cant_be_changed(client: AsyncClient):
+    drivers = (await client.get("/api/races/2021/1")).json()["drivers"]
+    dns = next(d for d in drivers if d["code"] == "DNS")
+    assert dns["can_change"] is False
+    assert dns["status"] == "Did not start"
+    assert dns["laps"] == 0
+    assert all(d["can_change"] for d in drivers if d["code"] != "DNS")
+
+    stints = [
+        {"compound": "MEDIUM", "start_lap": 1, "end_lap": 20},
+        {"compound": "HARD", "start_lap": 21, "end_lap": 52},
+    ]
+    r = await client.post("/api/races/2021/1/simulate", json={"driver": "DNS", "stints": stints})
+    assert r.status_code == 400
+    assert r.json()["code"] == "invalid_strategy"
 
 
 async def test_simulate_unchanged_matches_reality(client: AsyncClient):

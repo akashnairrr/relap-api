@@ -58,6 +58,36 @@ async def latest_ready_season(session: AsyncSession) -> int | None:
     return (await session.execute(select(func.max(RaceModelRecord.season)))).scalar_one_or_none()
 
 
+async def stale_models(session: AsyncSession) -> list[tuple[int, int]]:
+    """Races whose stored model was fitted by an older engine than this one."""
+    stmt = (
+        select(RaceModelRecord.season, RaceModelRecord.round)
+        .where(RaceModelRecord.engine_version != ENGINE_VERSION)
+        .order_by(RaceModelRecord.season, RaceModelRecord.round)
+    )
+    return [(row.season, row.round) for row in await session.execute(stmt)]
+
+
+async def stored_model(session: AsyncSession, season: int, rnd: int) -> tuple[dict[str, Any], str | None] | None:
+    """The stored model JSON and the FastF1 version its race data came from."""
+    stmt = select(RaceModelRecord.model, RaceModelRecord.fastf1_version).where(
+        RaceModelRecord.season == season, RaceModelRecord.round == rnd
+    )
+    row = (await session.execute(stmt)).first()
+    return None if row is None else (row.model, row.fastf1_version)
+
+
+async def current_rounds(session: AsyncSession, season: int, loader_version: int) -> set[int]:
+    """Rounds of a season already fitted by this engine from race data built by this loader."""
+    stored_loader = RaceModelRecord.model["race"]["loader_version"].astext.cast(Integer)
+    stmt = select(RaceModelRecord.round).where(
+        RaceModelRecord.season == season,
+        RaceModelRecord.engine_version == ENGINE_VERSION,
+        func.coalesce(stored_loader, 1) >= loader_version,
+    )
+    return set((await session.execute(stmt)).scalars())
+
+
 async def fitted_at(session: AsyncSession, season: int, rnd: int) -> dt.datetime | None:
     stmt = select(RaceModelRecord.fitted_at).where(RaceModelRecord.season == season, RaceModelRecord.round == rnd)
     return (await session.execute(stmt)).scalar_one_or_none()

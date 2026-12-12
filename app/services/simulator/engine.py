@@ -94,6 +94,8 @@ def validate_stints(model: RaceModel, code: str, stints: list[Stint]) -> list[St
     driver = model.race.driver(code)
     n = driver.laps_completed
     fitted = set(model.params.deg_per_lap)
+    if n == 0:
+        raise StrategyError(f"{driver.code} didn't complete a lap, so there's no race to change for them.")
     if not stints:
         raise StrategyError("Add at least one stint.")
     stints = sorted(stints, key=lambda s: s.start_lap)

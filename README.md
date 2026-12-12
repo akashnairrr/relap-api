@@ -47,11 +47,15 @@ uv run python -m app.scripts.precompute race 2021 Spain
 uv run python -m app.scripts.precompute race 2023 4
 ```
 
-Or a whole season (skips races that haven't happened yet):
+Or a whole season. It skips races that haven't happened yet and races that are already up to date; `--force` loads them all again:
 
 ```bash
 uv run python -m app.scripts.precompute season 2021
 ```
+
+When the engine changes (`ENGINE_VERSION` in `services/race_store.py`), the API refits older races on start from the lap data it already stored, in the background, with no download (`REFIT_ON_START=false` turns that off). `precompute refit` does the same by hand. When the loader changes (`LOADER_VERSION` in `services/simulator/model.py`), the races have to come from FastF1 again: rerun `precompute season` for each season.
+
+Drivers who are in the official result but have no laps in the timing data (usually they didn't start) are listed in the race with `can_change: false`.
 
 The first load of a race takes a minute or two while FastF1 downloads it; after that it's cached in `.fastf1-cache/`. Each run prints a fit report: tyre wear per compound, pit loss, whether the no-change run matches the real race, and how close the model gets on its own.
 
