@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from strategysim import RaceModel, Stint, StrategyError, real_stints, simulate
+from relap import RaceModel, Stint, StrategyError, real_stints, simulate
 
 from . import db
 

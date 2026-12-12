@@ -26,7 +26,7 @@ def _load_dotenv() -> None:
 
 
 _load_dotenv()
-DEFAULT_URL = "postgresql://sim:sim@localhost:5432/strategysim"
+DEFAULT_URL = "postgresql://sim:sim@localhost:5432/relap"
 
 
 def database_url() -> str:

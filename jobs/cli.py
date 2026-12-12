@@ -17,8 +17,8 @@ import sys
 import traceback
 
 from app import db
-from strategysim import build_model
-from strategysim.synthetic import make_demo_race
+from relap import build_model
+from relap.synthetic import make_demo_race
 
 
 def _report(model) -> str:

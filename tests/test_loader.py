@@ -2,8 +2,8 @@
 import pandas as pd
 
 from jobs.fastf1_loader import session_to_race
-from strategysim import build_model
-from strategysim.synthetic import make_demo_race
+from relap import build_model
+from relap.synthetic import make_demo_race
 
 START = 3600.0  # race start, seconds into the session
 

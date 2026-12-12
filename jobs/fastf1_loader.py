@@ -13,7 +13,7 @@ from typing import Any
 import fastf1
 import pandas as pd
 
-from strategysim.model import DRY_EXCLUDED, GREEN, RED, SC, VSC, YELLOW, DriverData, Lap, RaceData
+from relap.model import DRY_EXCLUDED, GREEN, RED, SC, VSC, YELLOW, DriverData, Lap, RaceData
 
 FIRST_SEASON = 2018
 

@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from strategysim import RaceModel, Stint, StrategyError, build_model, real_stints, simulate
-from strategysim.synthetic import TRUE_PARAMS, make_demo_race
+from relap import RaceModel, Stint, StrategyError, build_model, real_stints, simulate
+from relap.synthetic import TRUE_PARAMS, make_demo_race
 
 
 @pytest.fixture(scope="module")

@@ -6,7 +6,7 @@ Races before 2018 are left out: lap-by-lap tyre data only exists from 2018.
 
 ## What's where
 
-- `strategysim/`: the simulator engine. Plain Python with no web framework, so the API, the data job and the tests all use the same code.
+- `relap/`: the simulator engine. Plain Python with no web framework, so the API, the data job and the tests all use the same code.
   - `fit.py` fits one race's lap-time model: driver pace, fuel, and wear and pace per compound, from clean green-flag laps, plus pit loss.
   - `engine.py` runs a what-if: one driver's new stints, everyone else replays their real race. With no change it returns the real race exactly.
   - `quality.py` checks each fitted race: the no-change run, and how close the model gets on its own.
