@@ -18,7 +18,26 @@ VSC = "vsc"
 RED = "red"
 NEUTRAL_STATUSES = {SC, VSC, RED}
 
-DRY_EXCLUDED = {"INTERMEDIATE", "WET", "UNKNOWN", "TEST_UNKNOWN", "", None}
+WET_COMPOUNDS = {"INTERMEDIATE", "WET"}
+UNKNOWN_COMPOUNDS = {"UNKNOWN", "TEST_UNKNOWN", "", None}
+# Softest to hardest, then the wet-weather tyres.
+DRY_ORDER = ["HYPERSOFT", "ULTRASOFT", "SUPERSOFT", "SOFT", "MEDIUM", "HARD", "SUPERHARD"]
+COMPOUND_ORDER = [*DRY_ORDER, "INTERMEDIATE", "WET"]
+# From 2019 every race has the same three dry compounds, whether or not anyone ran them all.
+DRY_SET_FROM_2019 = ["SOFT", "MEDIUM", "HARD"]
+
+
+def is_wet(compound: str | None) -> bool:
+    return compound in WET_COMPOUNDS
+
+
+def tyre_kind(compound: str | None) -> str:
+    """Slicks, intermediates or full wets. In changing conditions each kind has its own pace on each lap."""
+    return compound if compound in WET_COMPOUNDS else "SLICK"
+
+
+def compound_order(compounds: list[str]) -> list[str]:
+    return sorted(compounds, key=lambda c: (COMPOUND_ORDER.index(c) if c in COMPOUND_ORDER else 99, c))
 
 
 @dataclass
@@ -61,8 +80,7 @@ class RaceData:
     circuit: str
     total_laps: int
     drivers: list[DriverData]
-    is_demo: bool = False
-    unknown_tyre_share: float = 0.0  # share of laps on wet or unknown tyres
+    unknown_tyre_share: float = 0.0  # share of laps with no tyre data
 
     def driver(self, code: str) -> DriverData:
         for d in self.drivers:
@@ -70,14 +88,10 @@ class RaceData:
                 return d
         raise KeyError(code)
 
-    def dry_compounds(self) -> list[str]:
-        seen: dict[str, int] = {}
-        for d in self.drivers:
-            for lap in d.laps:
-                if lap.compound is not None and lap.compound not in DRY_EXCLUDED:
-                    seen[lap.compound] = seen.get(lap.compound, 0) + 1
-        order = ["HYPERSOFT", "ULTRASOFT", "SUPERSOFT", "SOFT", "MEDIUM", "HARD", "SUPERHARD"]
-        return sorted(seen, key=lambda c: (order.index(c) if c in order else 99, c))
+    def compounds(self) -> list[str]:
+        """Every compound someone ran in this race, dry ones first."""
+        seen = {lap.compound for d in self.drivers for lap in d.laps if lap.compound not in UNKNOWN_COMPOUNDS}
+        return compound_order([c for c in seen if c is not None])
 
 
 @dataclass
@@ -97,6 +111,16 @@ class FitParams:
     clean_mae: float
     clean_rmse: float
     driver_compounds: dict[str, list[str]] = field(default_factory=dict)
+    # Compounds nobody ran: their offset and wear are estimated from the compounds either side.
+    estimated_compounds: list[str] = field(default_factory=list)
+    # Races where wet-weather tyres were run: the track's pace on each lap (index lap - 1) for each
+    # kind of tyre (see tyre_kind), measured from the field. They replace the fuel term, and None
+    # means nobody ran that kind of tyre on that lap.
+    level_by_lap: dict[str, list[float | None]] = field(default_factory=dict)
+
+    @property
+    def changing_conditions(self) -> bool:
+        return bool(self.level_by_lap)
 
     def tyre_term(self, compound: str | None, age: int | None) -> float:
         if compound is None or compound not in self.deg_per_lap:
@@ -104,8 +128,26 @@ class FitParams:
         a = max(int(age or 1), 1)
         return self.compound_offset.get(compound, 0.0) + self.deg_per_lap[compound] * a
 
-    def lap_time(self, code: str, lap: int, compound: str | None, age: int | None) -> float:
-        return self.base[code] + self.fuel_per_lap * lap + self.tyre_term(compound, age)
+    def level(self, lap: int, compound: str | None) -> float | None:
+        levels = self.level_by_lap.get(tyre_kind(compound), [])
+        return levels[lap - 1] if 0 < lap <= len(levels) else None
+
+    def kind_gap(self, lap: int, real: str | None, new: str | None) -> float | None:
+        """How much slower the new tyres' kind is than the real one's on this lap.
+
+        Zero when both are the same kind; None when the field didn't run both kinds on that lap.
+        """
+        if real in UNKNOWN_COMPOUNDS or new in UNKNOWN_COMPOUNDS or tyre_kind(real) == tyre_kind(new):
+            return 0.0
+        a, b = self.level(lap, new), self.level(lap, real)
+        return None if a is None or b is None else a - b
+
+    def lap_time(self, code: str, lap: int, compound: str | None, age: int | None) -> float | None:
+        """The model's clean lap time; None when nobody ran that kind of tyre on that lap."""
+        if not self.changing_conditions:
+            return self.base[code] + self.fuel_per_lap * lap + self.tyre_term(compound, age)
+        level = self.level(lap, compound)
+        return None if level is None else self.base[code] + level + self.tyre_term(compound, age)
 
 
 @dataclass
@@ -121,5 +163,6 @@ class RaceModel:
     def from_dict(data: dict[str, Any]) -> RaceModel:
         r = data["race"]
         drivers = [DriverData(**{**d, "laps": [Lap(**lap) for lap in d["laps"]]}) for d in r["drivers"]]
-        race = RaceData(**{**r, "drivers": drivers})
+        # Models stored before the demo race was dropped still carry is_demo.
+        race = RaceData(**{**{k: v for k, v in r.items() if k != "is_demo"}, "drivers": drivers})
         return RaceModel(race=race, params=FitParams(**data["params"]), quality=data["quality"])

@@ -1,8 +1,9 @@
 """One function per use case. Routers call these; these call the store and the simulator."""
 
+import datetime as dt
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
 from app.errors import DomainError, ErrorCode
 from app.models.race_crud_models import (
     DriverOut,
@@ -17,19 +18,24 @@ from app.models.race_crud_models import (
 from app.services import race_store
 from app.services.race_store import ModelCache
 from app.services.simulator import RaceModel, Stint, StrategyError, real_stints, simulate
+from app.services.simulator.model import compound_order
 
 from .season_actions import DATA_NOTE, FIRST_SEASON
 
 
-async def list_races(session: AsyncSession, settings: Settings, season: int) -> RaceListOut:
-    if season < FIRST_SEASON and not (season == 0 and settings.SHOW_DEMO):
+async def list_races(session: AsyncSession, season: int) -> RaceListOut:
+    if season < FIRST_SEASON:
         return RaceListOut(season=season, races=[], note=DATA_NOTE)
-    rows = await race_store.list_races(session, season)
+    rows = await race_store.list_races(session, season, dt.datetime.now(dt.UTC).date())
     return RaceListOut(season=season, races=[RaceSummaryOut(**r) for r in rows], note=DATA_NOTE)
 
 
 async def _load(session: AsyncSession, cache: ModelCache, season: int, rnd: int) -> RaceModel:
     model = await cache.get(session, season, rnd)
+    if model is None and not await race_store.race_exists(session, season, rnd):
+        raise DomainError(
+            ErrorCode.RACE_NOT_FOUND, f"There's no round {rnd} in {season}.", {"season": season, "round": rnd}
+        )
     if model is None:
         raise DomainError(
             ErrorCode.RACE_NOT_PROCESSED, "This race hasn't been processed yet.", {"season": season, "round": rnd}
@@ -61,8 +67,8 @@ async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: i
         event_name=r.event_name,
         circuit=r.circuit,
         total_laps=r.total_laps,
-        is_demo=r.is_demo,
-        compounds=sorted(p.deg_per_lap, key=lambda c: p.compound_offset.get(c, 0.0)),
+        compounds=compound_order(list(p.deg_per_lap)),
+        estimated_compounds=p.estimated_compounds,
         drivers=drivers,
         model=ModelNumbersOut(
             pit_loss=round(p.pit_in_loss + p.pit_out_loss, 1),

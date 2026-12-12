@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .model import RaceModel
+from .model import RaceModel, tyre_kind
 
 COMPOUND_SHORT = {
     "HYPERSOFT": "hypersoft",
@@ -14,6 +14,8 @@ COMPOUND_SHORT = {
     "MEDIUM": "medium",
     "HARD": "hard",
     "SUPERHARD": "superhard",
+    "INTERMEDIATE": "intermediate",
+    "WET": "wet",
 }
 
 
@@ -115,12 +117,29 @@ def _confidence(model: RaceModel, result: dict[str, Any]) -> dict[str, Any]:
     )
     code = result["driver"]
     ran = set(p.driver_compounds.get(code, []))
-    unrun = sorted({s["compound"] for s in result["sim_stints"]} - ran)
+    unrun = sorted({s["compound"] for s in result["sim_stints"]} - ran - set(p.estimated_compounds))
     if unrun and not result["unchanged"]:
         level -= 1
         comp = ", ".join(c.lower() for c in unrun)
         notes.append(
             f"{result['driver_name']} never ran the {comp} in this race, so its wear comes from the rest of the field."
+        )
+    estimated = sorted({s["compound"] for s in result["sim_stints"]} & set(p.estimated_compounds))
+    if estimated and not result["unchanged"]:
+        level -= 1
+        comp = ", ".join(c.lower() for c in estimated)
+        notes.append(
+            f"Nobody ran the {comp} in this race, so its pace and wear are estimated from the compounds either side of it."
+        )
+    swapped = any(
+        r["real_compound"] is not None and tyre_kind(r["real_compound"]) != tyre_kind(r["sim_compound"])
+        for r in result["laps"]
+    )
+    if swapped:
+        level -= 1
+        notes.append(
+            "Conditions changed during this race: the gap between slicks, intermediates and full wets on each lap comes from "
+            "the cars that ran each, so it's only as good as how many did."
         )
     if not result["unchanged"]:
         notes.append("Everyone else replays their real race and doesn't react to this strategy.")

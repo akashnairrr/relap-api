@@ -6,7 +6,6 @@ FastAPI + Postgres backend for ReLap, an F1 tyre and pit strategy what-if simula
 
 - `make install`: install from `uv.lock` (always `uv sync --locked`, never `--frozen`)
 - `make dev`: Postgres in Docker, migrations, API with reload on :8000
-- `make demo`: load the made-up demo race
 - `make lint`, `make format`, `make typecheck`
 - `make test_local` (host, Docker Postgres) or `make test` (all in Docker, as CI runs it)
 - `uv run alembic revision --autogenerate -m "..."`: new migration after a model change
@@ -27,4 +26,5 @@ FastAPI + Postgres backend for ReLap, an F1 tyre and pit strategy what-if simula
 - No `# noqa` or `# type: ignore` to get green: fix the code. mypy runs in strict mode.
 - Every schema change gets an Alembic migration.
 - Tests hit a real Postgres, not mocks.
-- With no strategy change, a simulation must return the real race exactly (`test_baseline_is_exact`).
+- With no strategy change, a simulation must return the real race exactly (`test_unchanged_run_is_the_real_race`).
+- Tests use made-up races with known numbers (`app/tests/synthetic.py`); there's no demo race in the app.

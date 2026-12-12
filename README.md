@@ -13,14 +13,14 @@ app/
   routers/           HTTP only: health, seasons, races
   actions/           one function per use case
   services/
-    simulator/       the engine: fit.py, engine.py, quality.py, summary.py, synthetic.py
+    simulator/       the engine: fit.py, engine.py, quality.py, summary.py
     race_store.py    every database query
     fastf1_loader.py the only module that imports FastF1
   models/            SQLAlchemy tables and API schemas
   errors/            error codes and handlers
   lib/               lifespan, database engine, logging
   scripts/precompute.py  the data job
-  tests/
+  tests/            tests, and synthetic.py: made-up races with known numbers
 alembic/             database migrations
 ```
 
@@ -33,7 +33,6 @@ make install          # uv sync --locked --all-groups
 make env              # creates .env.dev from .env.example
 make db               # Postgres in Docker
 make migrate          # uv run alembic upgrade head
-make demo             # optional: the made-up demo race
 make dev              # API on http://localhost:8000 (docs at /docs)
 ```
 
@@ -48,7 +47,7 @@ uv run python -m app.scripts.precompute race 2021 Spain
 uv run python -m app.scripts.precompute race 2023 4
 ```
 
-Or a whole season (skips races that haven't happened yet, and wet races, which v1 doesn't cover):
+Or a whole season (skips races that haven't happened yet):
 
 ```bash
 uv run python -m app.scripts.precompute season 2021
@@ -81,4 +80,8 @@ CI (`.github/workflows/ci.yml`) runs lint, types and tests on pull requests and 
 
 Each lap time is `base pace + fuel term + compound offset + wear x tyre age`, fitted per race on clean laps (no lap 1, pit laps, or safety car laps). For a what-if, the edited driver's lap is their real lap plus the model's difference between the new and real tyres and stops, so with no change it's exactly the real race. Real-race effects the model doesn't know about stay in. A pass the real race didn't have needs a pace advantage above the track's overtaking threshold. There's no passing under a safety car or VSC, and the queue closes up behind a safety car. A stop under a safety car costs the share of a normal stop measured in that race.
 
-Not in v1: safety car edits (v2), crashes and red flags (v3), rivals reacting (v2 or v3), wet races.
+Every compound of the race can be picked. From 2019 that's always soft, medium and hard; a compound nobody ran gets its pace and wear estimated from the compounds either side of it, and the result says so.
+
+Wet and mixed races are in. When wet-weather tyres were run, each lap gets its own pace for slicks and for wet-weather tyres, measured from the cars that ran each. A swap between the two is priced from that gap, and refused on laps where the field didn't run both.
+
+Not in v1: safety car edits (v2), crashes and red flags (v3), rivals reacting (v2 or v3).

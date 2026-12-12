@@ -8,7 +8,8 @@ from pydantic import BaseModel, Field
 
 class SeasonsOut(BaseModel):
     seasons: list[int]
-    demo: bool
+    # The latest season with a race ready to simulate: the one the race picker opens on
+    default_season: int | None
     note: str
 
 
@@ -19,8 +20,9 @@ class RaceSummaryOut(BaseModel):
     country: str | None
     location: str | None
     race_date: dt.date | None
-    is_demo: bool
-    available: bool
+    # ready: can be simulated; upcoming: not raced yet; failed: the data couldn't be loaded;
+    # not_loaded: raced, but the data job hasn't run for it
+    status: Literal["ready", "upcoming", "failed", "not_loaded"]
     within_one: int | None
     drivers: int | None
 
@@ -65,8 +67,9 @@ class RaceDetailOut(BaseModel):
     event_name: str
     circuit: str
     total_laps: int
-    is_demo: bool
     compounds: list[str]
+    # Compounds nobody ran in this race: their pace and wear are estimated
+    estimated_compounds: list[str]
     drivers: list[DriverOut]
     model: ModelNumbersOut
     quality: dict[str, Any]

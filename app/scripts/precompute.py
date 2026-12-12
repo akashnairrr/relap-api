@@ -1,6 +1,5 @@
 """The data job: loads races from FastF1, fits a model per race and stores it in Postgres.
 
-    python -m app.scripts.precompute demo                  load the made-up demo race
     python -m app.scripts.precompute schedule 2018 2026    fill the race list
     python -m app.scripts.precompute race 2021 Spain       fit one race (round number or name)
     python -m app.scripts.precompute season 2021           fit every finished race in a season
@@ -23,7 +22,6 @@ from app.config import get_settings
 from app.lib.db import make_engine, make_sessionmaker
 from app.services import race_store
 from app.services.simulator import RaceModel, build_model
-from app.services.simulator.synthetic import make_demo_race
 
 
 def report(model: RaceModel) -> str:
@@ -32,9 +30,15 @@ def report(model: RaceModel) -> str:
     lines = [
         f"{model.race.season} {model.race.event_name}: {len(model.race.drivers)} drivers, {model.race.total_laps} laps",
         f"  clean laps used: {p.n_clean_laps}, average error {p.clean_mae:.3f} s",
-        f"  fuel: {p.fuel_per_lap:+.3f} s/lap",
+        "  track: a level per lap for each kind of tyre run (changing conditions)"
+        if p.changing_conditions
+        else f"  fuel: {p.fuel_per_lap:+.3f} s/lap",
         "  tyres: "
-        + ", ".join(f"{c} {p.compound_offset.get(c, 0):+.2f} s, {p.deg_per_lap[c]:.3f} s/lap" for c in p.deg_per_lap),
+        + ", ".join(
+            f"{c} {p.compound_offset.get(c, 0):+.2f} s, {p.deg_per_lap[c]:.3f} s/lap"
+            + (" (estimated)" if c in p.estimated_compounds else "")
+            for c in p.deg_per_lap
+        ),
         f"  pit loss: {p.pit_in_loss + p.pit_out_loss:.1f} s (under SC x{p.sc_pit_factor:.2f})",
         f"  no-change run: max time error {b['max_time_error']:.3f} s, {b['position_mismatches']} position mismatches",
         f"  model alone: {mo['within_one']}/{mo['drivers']} drivers within one place of their real finish",
@@ -43,17 +47,6 @@ def report(model: RaceModel) -> str:
     if diffs:
         lines.append(f"  {len(diffs)} drivers differ from the official result (usually penalties)")
     return "\n".join(lines)
-
-
-async def load_demo(session: AsyncSession) -> None:
-    race = make_demo_race()
-    model = build_model(race)
-    await race_store.upsert_race(
-        session, season=0, rnd=1, event_name=race.event_name, location=race.circuit, is_demo=True
-    )
-    await race_store.save_model(session, 0, 1, model, None)
-    await session.commit()
-    print(report(model))
 
 
 async def load_schedule(session: AsyncSession, first: int, last: int) -> None:
@@ -76,7 +69,12 @@ async def load_schedule(session: AsyncSession, first: int, last: int) -> None:
 
 
 async def fit_race(
-    session: AsyncSession, season: int, race_id: int | str, json_out: Path | None = None, *, allow_wet: bool = False
+    session: AsyncSession,
+    season: int,
+    race_id: int | str,
+    json_out: Path | None = None,
+    *,
+    allow_unknown_tyres: bool = False,
 ) -> bool:
     import fastf1
 
@@ -85,8 +83,8 @@ async def fit_race(
     try:
         ff1_session = load_session(season, race_id)
         race = session_to_race(ff1_session, season)
-        if unknown_tyre_share(race) > 0.05 and not allow_wet:
-            raise ValueError("Wet or mixed-conditions race: v1 only covers dry races.")
+        if unknown_tyre_share(race) > 0.05 and not allow_unknown_tyres:
+            raise ValueError("Tyre data is missing for more than 5% of laps.")
         model = build_model(race)
         race_date = ff1_session.date.date() if ff1_session.date else None
         await race_store.upsert_race(
@@ -143,7 +141,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m app.scripts.precompute")
     ap.add_argument("--cache", type=Path, help="FastF1 cache folder (default: FASTF1_CACHE setting)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("demo")
     s = sub.add_parser("schedule")
     s.add_argument("first", type=int)
     s.add_argument("last", type=int, nargs="?")
@@ -151,7 +148,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     r.add_argument("season", type=int)
     r.add_argument("race", help="round number or event name, e.g. 4 or Spain")
     r.add_argument("--json-out", type=Path)
-    r.add_argument("--allow-wet", action="store_true")
+    r.add_argument("--allow-unknown-tyres", action="store_true")
     se = sub.add_parser("season")
     se.add_argument("season", type=int)
     return ap.parse_args(argv)
@@ -159,20 +156,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
-    if args.cmd != "demo":
-        from app.services.fastf1_loader import enable_cache
+    from app.services.fastf1_loader import enable_cache
 
-        enable_cache(args.cache or settings.FASTF1_CACHE)
+    enable_cache(args.cache or settings.FASTF1_CACHE)
     engine = make_engine(settings)
     try:
         async with make_sessionmaker(engine)() as session:
-            if args.cmd == "demo":
-                await load_demo(session)
-            elif args.cmd == "schedule":
+            if args.cmd == "schedule":
                 await load_schedule(session, args.first, args.last or args.first)
             elif args.cmd == "race":
                 race_id: int | str = int(args.race) if args.race.isdigit() else args.race
-                ok = await fit_race(session, args.season, race_id, args.json_out, allow_wet=args.allow_wet)
+                ok = await fit_race(
+                    session, args.season, race_id, args.json_out, allow_unknown_tyres=args.allow_unknown_tyres
+                )
                 return 0 if ok else 1
             else:
                 await fit_season(session, args.season)

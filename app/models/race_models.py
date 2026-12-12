@@ -19,7 +19,6 @@ class Race(Base):
     country: Mapped[str | None] = mapped_column(Text)
     location: Mapped[str | None] = mapped_column(Text)
     race_date: Mapped[dt.date | None] = mapped_column(Date)
-    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class RaceModelRecord(Base):

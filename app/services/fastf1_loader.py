@@ -15,7 +15,7 @@ import fastf1
 import pandas as pd
 from fastf1.core import Session
 
-from app.services.simulator.model import DRY_EXCLUDED, GREEN, RED, SC, VSC, YELLOW, DriverData, Lap, RaceData
+from app.services.simulator.model import GREEN, RED, SC, UNKNOWN_COMPOUNDS, VSC, YELLOW, DriverData, Lap, RaceData
 
 FIRST_SEASON = 2018
 
@@ -62,7 +62,7 @@ def _compound(value: object) -> str | None:
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return None
     v = str(value).strip().upper()
-    return None if v in DRY_EXCLUDED or v == "NAN" else v
+    return None if v in UNKNOWN_COMPOUNDS or v == "NAN" else v
 
 
 def enable_cache(cache_dir: Path) -> Path:
@@ -112,7 +112,7 @@ def session_to_race(session: RaceSession, season: int) -> RaceData:
         r = res.iloc[0] if len(res) else None
         drivers.append(_driver(str(code), dl, r, t0, status_by_lap))
 
-    wet = sum(1 for d in drivers for lap in d.laps if lap.compound is None)
+    unknown = sum(1 for d in drivers for lap in d.laps if lap.compound is None)
     total = sum(len(d.laps) for d in drivers) or 1
     race = RaceData(
         season=season,
@@ -122,7 +122,7 @@ def session_to_race(session: RaceSession, season: int) -> RaceData:
         total_laps=total_laps,
         drivers=drivers,
     )
-    race.unknown_tyre_share = wet / total
+    race.unknown_tyre_share = unknown / total
     return race
 
 

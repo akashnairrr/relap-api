@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = Field(5, ge=1)
     DB_POOL_TIMEOUT: float = Field(5.0, gt=0)
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
-    SHOW_DEMO: bool = False
     FASTF1_CACHE: Path = ROOT / ".fastf1-cache"
     MODEL_CACHE_SIZE: int = Field(32, ge=1)
 
@@ -35,8 +34,6 @@ class Settings(BaseSettings):
         url = self.DATABASE_URL.get_secret_value()
         if not url.startswith("postgresql+asyncpg://"):
             raise ValueError("DATABASE_URL must start with postgresql+asyncpg://")
-        if self.ENVIRONMENT == Environment.PROD and self.SHOW_DEMO:
-            raise ValueError("SHOW_DEMO must be off in prod")
         return self
 
 

@@ -5,15 +5,15 @@ from fastapi import APIRouter, Query
 from app.actions import race_actions
 from app.errors import ERRORS
 from app.lib.db import SessionDep
-from app.lib.dependencies import ModelCacheDep, SettingsDep
+from app.lib.dependencies import ModelCacheDep
 from app.models.race_crud_models import RaceDetailOut, RaceListOut, SimulateIn, SimulateOut
 
 router = APIRouter(prefix="/api/races", tags=["races"], responses=ERRORS)
 
 
 @router.get("")
-async def races(session: SessionDep, settings: SettingsDep, season: Annotated[int, Query()]) -> RaceListOut:
-    return await race_actions.list_races(session, settings, season)
+async def races(session: SessionDep, season: Annotated[int, Query()]) -> RaceListOut:
+    return await race_actions.list_races(session, season)
 
 
 @router.get("/{season}/{rnd}")

@@ -1,5 +1,4 @@
-"""A made-up demo race with known numbers, for tests and for working on the
-site without FastF1 data. Drivers and teams are fictional."""
+"""Made-up races with known numbers, for tests. Drivers and teams are fictional."""
 
 from __future__ import annotations
 
@@ -7,7 +6,7 @@ from typing import TypedDict
 
 import numpy as np
 
-from .model import GREEN, SC, DriverData, Lap, RaceData
+from app.services.simulator.model import GREEN, SC, DriverData, Lap, RaceData
 
 
 class TrueParams(TypedDict):
@@ -73,7 +72,7 @@ def _strategies(rng: np.random.Generator) -> list[list[tuple[str, int]]]:
     return plans
 
 
-def make_demo_race(seed: int = 7) -> RaceData:
+def make_test_race(seed: int = 7) -> RaceData:
     rng = np.random.default_rng(seed)
     tp = TRUE_PARAMS
     n = len(NAMES)
@@ -179,11 +178,74 @@ def make_demo_race(seed: int = 7) -> RaceData:
             d.status = "Finished" if behind == 0 else f"+{behind} Lap{'s' if behind > 1 else ''}"
             d.finish_position = pos
     return RaceData(
-        season=0,
+        season=2021,
         round=1,
-        event_name="Demo Grand Prix",
-        circuit="Demo Circuit",
+        event_name="Test Grand Prix",
+        circuit="Test Circuit",
         total_laps=TOTAL_LAPS,
         drivers=drivers,
-        is_demo=True,
+    )
+
+
+MIXED_LAPS = 40
+MIXED_TRUE = {
+    "offset": {"INTERMEDIATE": 0.0, "SOFT": -0.6, "MEDIUM": 0.0},
+    "deg": {"INTERMEDIATE": 0.08, "SOFT": 0.1, "MEDIUM": 0.05},
+}
+
+
+def mixed_wet_level(lap: int) -> float:
+    return 100.0 + 0.15 * lap  # inters get slower as the track dries
+
+
+def mixed_slick_level(lap: int) -> float:
+    return 98.0 + 1.2 * max(0, 16 - lap)  # slicks are slow until the track is dry at lap 16
+
+
+def make_mixed_race(seed: int = 3) -> RaceData:
+    """A drying race: everyone starts on inters and switches to slicks between laps 10 and 19.
+
+    Both kinds of tyre run side by side on clean laps 12 to 18.
+    """
+    rng = np.random.default_rng(seed)
+    drivers = []
+    for i, (code, name, team) in enumerate(NAMES):
+        base = 0.12 * i + rng.normal(0, 0.05)
+        stop = 10 + i // 2
+        slick = "SOFT" if i % 2 else "MEDIUM"
+        t = 0.0
+        laps = []
+        for lap in range(1, MIXED_LAPS + 1):
+            on_slicks = lap > stop
+            comp = slick if on_slicks else "INTERMEDIATE"
+            age = lap - stop if on_slicks else lap
+            level = mixed_slick_level(lap) if on_slicks else mixed_wet_level(lap)
+            step = base + level + MIXED_TRUE["offset"][comp] + MIXED_TRUE["deg"][comp] * age + rng.normal(0, 0.2)
+            step += 8.0 if lap == 1 else 0.0
+            step += 5.0 if lap == stop else 0.0
+            step += 17.0 if lap == stop + 1 else 0.0
+            t += step
+            laps.append(
+                Lap(
+                    lap=lap,
+                    time=round(t, 3),
+                    compound=comp,
+                    tyre_age=age,
+                    stint=2 if on_slicks else 1,
+                    pit_in=lap == stop,
+                    pit_out=lap == stop + 1,
+                )
+            )
+        drivers.append(
+            DriverData(code=code, name=name, team=team, grid=i + 1, finish_position=None, status="", laps=laps)
+        )
+    for pos, d in enumerate(sorted(drivers, key=lambda d: d.laps[-1].time), start=1):
+        d.finish_position, d.status = pos, "Finished"
+    return RaceData(
+        season=2021,
+        round=2,
+        event_name="Drying Grand Prix",
+        circuit="Test Circuit",
+        total_laps=MIXED_LAPS,
+        drivers=drivers,
     )

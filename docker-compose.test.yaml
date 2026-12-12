@@ -14,7 +14,6 @@ services:
     env_file: !reset []
     environment:
       ENVIRONMENT: test
-      SHOW_DEMO: "true"
       DATABASE_URL: postgresql+asyncpg://sim:sim@db:5432/relap_test
     ports: !reset []
     volumes:

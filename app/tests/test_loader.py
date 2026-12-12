@@ -5,7 +5,7 @@ import pytest
 
 from app.services.fastf1_loader import session_to_race
 from app.services.simulator import build_model
-from app.services.simulator.synthetic import make_demo_race
+from app.tests.synthetic import make_test_race
 
 pytestmark = pytest.mark.unit
 
@@ -58,7 +58,7 @@ class FakeSession:
 
 
 def test_session_to_race_round_trip():
-    original = make_demo_race()
+    original = make_test_race()
     race = session_to_race(FakeSession(original), season=2021)
     assert race.season == 2021
     assert len(race.drivers) == len(original.drivers)

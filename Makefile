@@ -5,7 +5,7 @@ TEST_COMPOSE := COMPOSE_FILE=docker-compose.yaml:docker-compose.test.yaml $(COMP
 PORT ?= 8000
 PYTEST_ARGS := --cov=app --cov-report=term-missing --cov-report=html:test-results/coverage --cov-report=xml:test-results/coverage.xml --junitxml=test-results/junit.xml --html=test-results/report.html --self-contained-html
 
-.PHONY: help install env db dev migrate demo test_local test lint format typecheck check
+.PHONY: help install env db dev migrate test_local test lint format typecheck check
 
 help:
 	@grep -E "^[a-z_]+:.*## " $(MAKEFILE_LIST) | sed "s/:.*## /\t/"
@@ -25,12 +25,9 @@ migrate: ## Apply database migrations
 dev: db migrate ## Run the API on your machine with reload
 	uv run uvicorn app.main:app --reload --port $(PORT)
 
-demo: ## Load the made-up demo race
-	uv run python -m app.scripts.precompute demo
-
 test_local: db ## Run the tests on your machine against the Docker Postgres
 	@$(COMPOSE) exec -T db psql -U sim -d relap -tc "SELECT 1 FROM pg_database WHERE datname = 'relap_test'" | grep -q 1 || $(COMPOSE) exec -T db createdb -U sim relap_test
-	DATABASE_URL=postgresql+asyncpg://sim:sim@localhost:5432/relap_test uv run pytest $(PYTEST_ARGS)
+	DATABASE_URL=postgresql+asyncpg://sim:sim@localhost:5433/relap_test uv run pytest $(PYTEST_ARGS)
 
 test: ## Run the tests in Docker, the way CI does
 	mkdir -p test-results

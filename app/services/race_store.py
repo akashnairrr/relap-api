@@ -4,18 +4,30 @@ import datetime as dt
 from collections import OrderedDict
 from typing import Any
 
-from sqlalchemy import Integer, select
+from sqlalchemy import Integer, case, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import PrecomputeRun, Race, RaceModelRecord
 from app.services.simulator import RaceModel
 
-ENGINE_VERSION = "v1.0"
+ENGINE_VERSION = "v1.1"
 
 
-async def list_races(session: AsyncSession, season: int) -> list[dict[str, Any]]:
+async def list_races(session: AsyncSession, season: int, today: dt.date) -> list[dict[str, Any]]:
     model_only = RaceModelRecord.quality["model_only"]
+    last_ids = select(func.max(PrecomputeRun.id)).group_by(PrecomputeRun.season, PrecomputeRun.round)
+    last_run = (
+        select(PrecomputeRun.season, PrecomputeRun.round, PrecomputeRun.ok)
+        .where(PrecomputeRun.id.in_(last_ids))
+        .subquery()
+    )
+    status = case(
+        (RaceModelRecord.fitted_at.is_not(None), "ready"),
+        (Race.race_date >= today, "upcoming"),
+        (last_run.c.ok.is_(False), "failed"),
+        else_="not_loaded",
+    )
     stmt = (
         select(
             Race.season,
@@ -24,17 +36,26 @@ async def list_races(session: AsyncSession, season: int) -> list[dict[str, Any]]
             Race.country,
             Race.location,
             Race.race_date,
-            Race.is_demo,
-            RaceModelRecord.fitted_at.is_not(None).label("available"),
+            status.label("status"),
             model_only["within_one"].astext.cast(Integer).label("within_one"),
             model_only["drivers"].astext.cast(Integer).label("drivers"),
         )
         .outerjoin(RaceModelRecord, (RaceModelRecord.season == Race.season) & (RaceModelRecord.round == Race.round))
+        .outerjoin(last_run, (last_run.c.season == Race.season) & (last_run.c.round == Race.round))
         .where(Race.season == season)
         .order_by(Race.round)
     )
     rows = await session.execute(stmt)
     return [dict(row._mapping) for row in rows]
+
+
+async def race_exists(session: AsyncSession, season: int, rnd: int) -> bool:
+    stmt = select(Race.round).where(Race.season == season, Race.round == rnd)
+    return (await session.execute(stmt)).first() is not None
+
+
+async def latest_ready_season(session: AsyncSession) -> int | None:
+    return (await session.execute(select(func.max(RaceModelRecord.season)))).scalar_one_or_none()
 
 
 async def fitted_at(session: AsyncSession, season: int, rnd: int) -> dt.datetime | None:
@@ -75,7 +96,6 @@ async def upsert_race(
     country: str | None = None,
     location: str | None = None,
     race_date: dt.date | None = None,
-    is_demo: bool = False,
 ) -> None:
     values = {
         "season": season,
@@ -84,12 +104,11 @@ async def upsert_race(
         "country": country,
         "location": location,
         "race_date": race_date,
-        "is_demo": is_demo,
     }
     stmt = insert(Race).values(**values)
     stmt = stmt.on_conflict_do_update(
         index_elements=[Race.season, Race.round],
-        set_={k: stmt.excluded[k] for k in ("event_name", "country", "location", "race_date", "is_demo")},
+        set_={k: stmt.excluded[k] for k in ("event_name", "country", "location", "race_date")},
     )
     await session.execute(stmt)
 

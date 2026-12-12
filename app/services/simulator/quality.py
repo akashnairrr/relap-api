@@ -8,7 +8,7 @@ import numpy as np
 
 from .engine import Stint, classify, positions_by_lap, real_stints, simulate
 from .fit import DEFAULT_PIT_IN, DEFAULT_PIT_OUT, fit_race, lap_times
-from .model import DRY_EXCLUDED, NEUTRAL_STATUSES, RaceData, RaceModel
+from .model import NEUTRAL_STATUSES, UNKNOWN_COMPOUNDS, RaceData, RaceModel
 
 
 def model_only_replay(model: RaceModel) -> dict[str, Any]:
@@ -23,10 +23,11 @@ def model_only_replay(model: RaceModel) -> dict[str, Any]:
         lt = lap_times(d)
         t, out = 0.0, {}
         for lap in sorted(d.laps, key=lambda x: x.lap):
-            if lap.lap == 1 or lap.status in NEUTRAL_STATUSES or lap.compound in DRY_EXCLUDED:
+            model_lap = p.lap_time(d.code, lap.lap, lap.compound, lap.tyre_age)
+            if lap.lap == 1 or lap.status in NEUTRAL_STATUSES or lap.compound in UNKNOWN_COMPOUNDS or model_lap is None:
                 step = lt[lap.lap]
             else:
-                step = p.lap_time(d.code, lap.lap, lap.compound, lap.tyre_age)
+                step = model_lap
                 step += p.pit_in_loss if lap.pit_in else 0.0
                 step += p.pit_out_loss if lap.pit_out else 0.0
             t += step

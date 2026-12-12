@@ -13,6 +13,11 @@ pit lap becomes a normal lap, the model's clean lap time is used instead.
 On top of that the engine applies traffic for the edited driver only: a pass
 the real race didn't have needs a pace advantage above the track's overtaking
 threshold, no passing under SC/VSC, and the queue closes up behind a safety car.
+
+In changing conditions a swap between kinds of tyre (slicks, intermediates,
+full wets) is priced from the field: the gap between the two kinds on that lap,
+measured from cars that ran each. Where the field didn't run both, the swap is
+refused.
 """
 
 from __future__ import annotations
@@ -24,7 +29,18 @@ from typing import Any
 import numpy as np
 
 from .fit import lap_times
-from .model import DRY_EXCLUDED, NEUTRAL_STATUSES, RED, SC, DriverData, RaceModel
+from .model import (
+    NEUTRAL_STATUSES,
+    RED,
+    SC,
+    UNKNOWN_COMPOUNDS,
+    DriverData,
+    FitParams,
+    RaceModel,
+    compound_order,
+    is_wet,
+    tyre_kind,
+)
 
 
 def is_finisher(status: str) -> bool:
@@ -57,7 +73,7 @@ def real_stints(driver: DriverData) -> list[dict[str, Any]]:
                 }
             )
         out[-1]["end_lap"] = lap.lap
-        if lap.compound not in DRY_EXCLUDED:
+        if lap.compound not in UNKNOWN_COMPOUNDS:
             out[-1]["compounds"].append(lap.compound)
     result = []
     for s in out:
@@ -95,14 +111,40 @@ def validate_stints(model: RaceModel, code: str, stints: list[Stint]) -> list[St
         if s.end_lap < s.start_lap:
             raise StrategyError("A stint can't end before it starts.")
         if s.compound not in fitted:
-            avail = ", ".join(sorted(fitted))
+            avail = ", ".join(compound_order(list(fitted)))
             raise StrategyError(f"{s.compound} isn't available in this race. Pick one of: {avail}.")
     for s in stints[:-1]:
         if s.end_lap < 2 or s.end_lap > n - 1:
             raise StrategyError("Stops can't be on lap 1 or the last lap.")
-    if is_finisher(driver.status) and len({s.compound for s in stints}) < 2:
-        raise StrategyError("A dry race needs at least two different compounds.")
+    wet_used = any(is_wet(s.compound) for s in stints)
+    if is_finisher(driver.status) and not wet_used and len({s.compound for s in stints}) < 2:
+        raise StrategyError("Without wet-weather tyres, a race needs at least two different dry compounds.")
     return stints
+
+
+KIND_WORDS = {"SLICK": "slicks", "INTERMEDIATE": "intermediates", "WET": "full wets"}
+
+
+def _lap_ranges(laps: list[int]) -> str:
+    spans: list[list[int]] = []
+    for n in laps:
+        if spans and n == spans[-1][1] + 1:
+            spans[-1][1] = n
+        else:
+            spans.append([n, n])
+    return ", ".join(f"{a}" if a == b else f"{a} to {b}" for a, b in spans)
+
+
+def _no_field_data(p: FitParams, lap: int, real: str | None, new: str) -> str:
+    msg = (
+        f"Nobody ran {KIND_WORDS[tyre_kind(new)]} next to {KIND_WORDS[tyre_kind(real)]} on lap {lap}, "
+        "so there's no data for how fast they'd have been."
+    )
+    laps = max((len(v) for v in p.level_by_lap.values()), default=0)
+    both = [n for n in range(1, laps + 1) if p.level(n, real) is not None and p.level(n, new) is not None]
+    if both:
+        return f"{msg} The field ran both on laps {_lap_ranges(both)}."
+    return f"{msg} The field never ran both on the same lap."
 
 
 def _plan(stints: list[Stint], real: list[dict[str, Any]]) -> tuple[dict[int, str], dict[int, int], set[int], set[int]]:
@@ -167,6 +209,11 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
     real = real_stints(driver)
     comp_n, age_n, pin_n, pout_n = _plan(stints, real)
     laps = driver.lap_map()
+    last = laps[driver.laps_completed]
+    if last.pit_in:  # retired into the pits: that lap happens whatever the plan (FastF1 may flag it an out-lap too)
+        pin_n.add(last.lap)
+        if last.pit_out:
+            pout_n.add(last.lap)
     n_laps = driver.laps_completed
     lt_real = lap_times(driver)
     field = _field_median(model)
@@ -190,16 +237,27 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
         pit_new = factor * ((p.pit_in_loss if n_in else 0.0) + (p.pit_out_loss if n_out else 0.0))
         pit_real = factor * ((p.pit_in_loss if lap.pit_in else 0.0) + (p.pit_out_loss if lap.pit_out else 0.0))
         same_pit = lap.pit_in == n_in and lap.pit_out == n_out
-        tyre_d = 0.0 if neutral else p.tyre_term(comp_n[n], age_n[n]) - p.tyre_term(lap.compound, lap.tyre_age)
+        # None: a swap between kinds of tyre on a lap where the field didn't run both
+        gap = 0.0 if neutral else p.kind_gap(n, lap.compound, comp_n[n])
+        tyre_d = 0.0
+        if not neutral and gap is not None:
+            tyre_d = p.tyre_term(comp_n[n], age_n[n]) - p.tyre_term(lap.compound, lap.tyre_age) + gap
 
         if same_pit or n == 1 or not (lap.pit_in or lap.pit_out):
+            if gap is None:
+                raise StrategyError(_no_field_data(p, n, lap.compound, comp_n[n]))
             cand = lt_real[n] + tyre_d + (pit_new - pit_real)
             pit_part = pit_new - pit_real
         elif neutral:
             cand = field.get(n, lt_real[n]) + pit_new
             pit_part = cand - lt_real[n]
         else:
-            cand = p.lap_time(code, n, comp_n[n], age_n[n]) + pit_new
+            model_lap = p.lap_time(code, n, comp_n[n], age_n[n])
+            if model_lap is None:
+                if gap is None:
+                    raise StrategyError(_no_field_data(p, n, lap.compound, comp_n[n]))
+                model_lap = lt_real[n] - pit_real + tyre_d
+            cand = model_lap + pit_new
             pit_part = pit_new - pit_real
         effect["tyres"] += (cand - lt_real[n]) - pit_part
         effect["pit_stops"] += pit_part
@@ -211,6 +269,8 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
             order = sorted((t[n - 1], c) for c, t in sim_times.items() if n - 1 in t and c != code)
             ahead = [c for t, c in order if t < sim_t[n - 1]]
             a = ahead[-1] if ahead else None
+            nxt = laps.get(n + 1)
+            sc_ends = lap.status in (SC, RED) and (nxt is None or nxt.status not in NEUTRAL_STATUSES)
             if a is not None and n in real_times[a] and n not in pit_laps[a]:
                 t_a = real_times[a][n]
                 lap_a = t_a - real_times[a][n - 1]
@@ -218,9 +278,7 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
                 if neutral:
                     if new_pass:
                         t_new = t_a + p.min_follow_gap
-                    nxt = laps.get(n + 1)
-                    period_ends = nxt is None or nxt.status not in NEUTRAL_STATUSES
-                    if lap.status in (SC, RED) and period_ends:
+                    if sc_ends:
                         t_new = min(t_new, max(t_a + p.sc_queue_gap, real_t[n]))
                     effect["safety_car"] += t_new - t_cand
                 elif new_pass:
@@ -231,6 +289,13 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
                         t_new = t_a + p.min_follow_gap
                         held[n] = {"driver": a, "loss": t_new - t_cand}
                         effect["traffic"] += t_new - t_cand
+            elif a is None and sc_ends:
+                # Leading at the end of a safety car: the queue behind closes up, so the lead shrinks
+                # to one queue gap (never past the real race, so an unchanged run stays exact).
+                behind = [t[n] for c, t in sim_times.items() if c != code and n in t and n not in pit_laps[c]]
+                if behind:
+                    t_new = max(t_new, min(min(behind) - p.sc_queue_gap, real_t[n]))
+                    effect["safety_car"] += t_new - t_cand
         sim_t[n] = t_new
         sim_times[code][n] = t_new
         lap_rows.append(

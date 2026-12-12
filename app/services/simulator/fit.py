@@ -6,6 +6,15 @@ Fitted by bounded least squares on clean green-flag laps (no lap 1, no pit
 laps, no SC/VSC laps or the lap after them, FastF1 accuracy flag set), with
 outliers trimmed. Tyre age resets at each stop and fuel doesn't, which is what
 separates the two terms. Pit losses are measured against the fitted model.
+
+When wet-weather tyres were run, the track changes too fast for one fuel term,
+so each lap gets its own level per kind of tyre (slicks, intermediates, full
+wets), measured from the cars that ran it:
+
+lap_time(d, l) = base(d) + level(l, kind) + offset(compound) + deg(compound) * tyre_age
+
+A compound nobody ran gets its offset and wear estimated from the compounds
+either side of it, so every compound of the race can be picked.
 """
 
 from __future__ import annotations
@@ -14,11 +23,25 @@ import numpy as np
 import numpy.typing as npt
 from scipy.optimize import lsq_linear
 
-from .model import DRY_EXCLUDED, GREEN, NEUTRAL_STATUSES, YELLOW, DriverData, FitParams, RaceData
+from .model import (
+    DRY_ORDER,
+    DRY_SET_FROM_2019,
+    GREEN,
+    NEUTRAL_STATUSES,
+    UNKNOWN_COMPOUNDS,
+    YELLOW,
+    DriverData,
+    FitParams,
+    RaceData,
+    is_wet,
+    tyre_kind,
+)
 
 FloatArray = npt.NDArray[np.float64]
 # One clean lap: driver code, lap number, compound, tyre age, lap time
 CleanRow = tuple[str, int, str, int, float]
+# Column index of each (lap, tyre kind) level, in races where wet-weather tyres were run
+Levels = dict[tuple[int, str], int]
 
 DEFAULT_PIT_IN = 6.0
 DEFAULT_PIT_OUT = 15.0
@@ -66,10 +89,6 @@ def _clean_rows(race: RaceData) -> list[CleanRow]:
     for d in race.drivers:
         lt = lap_times(d)
         laps = d.lap_map()
-        times = [v for v in lt.values() if v > 0]
-        if not times:
-            continue
-        med = float(np.median(times))
         for n, lap in laps.items():
             prev = laps.get(n - 1)
             if n == 1 or lap.pit_in or lap.pit_out:
@@ -78,23 +97,44 @@ def _clean_rows(race: RaceData) -> list[CleanRow]:
                 continue
             if prev is not None and (prev.status in NEUTRAL_STATUSES or prev.pit_in):
                 continue
-            if lap.compound is None or lap.compound in DRY_EXCLUDED or lap.tyre_age is None:
+            if lap.compound is None or lap.compound in UNKNOWN_COMPOUNDS or lap.tyre_age is None:
                 continue
-            t = lt[n]
-            if not (0 < t < med * 1.07):
-                continue
-            rows.append((d.code, n, lap.compound, lap.tyre_age, t))
-    return rows
+            if lt[n] > 0:
+                rows.append((d.code, n, lap.compound, lap.tyre_age, lt[n]))
+    if sum(1 for r in rows if is_wet(r[2])) >= 5:
+        # Changing conditions: compare a lap with the field on the same kind of tyre that lap.
+        groups: dict[tuple[int, str], list[float]] = {}
+        for r in rows:
+            groups.setdefault((r[1], tyre_kind(r[2])), []).append(r[4])
+        med = {k: float(np.median(v)) for k, v in groups.items()}
+        return [r for r in rows if r[4] < med[(r[1], tyre_kind(r[2]))] * 1.07]
+    by_driver: dict[str, list[float]] = {}
+    for d in race.drivers:
+        by_driver[d.code] = [v for v in lap_times(d).values() if v > 0]
+    return [r for r in rows if r[4] < float(np.median(by_driver[r[0]])) * 1.07]
 
 
-def _solve(rows: list[CleanRow], drivers: list[str], compounds: list[str], ref: str) -> tuple[FloatArray, list[str]]:
-    off_cols = [c for c in compounds if c != ref]
-    X, y = _design(rows, drivers, compounds, ref, off_cols)
+def _solve(
+    rows: list[CleanRow], drivers: list[str], compounds: list[str], off_cols: list[str], levels: Levels | None
+) -> FloatArray:
+    X, y = _design(rows, drivers, compounds, off_cols, levels)
     n_d, n_c = len(drivers), len(compounds)
-    lo = np.concatenate([np.full(n_d, 0.0), [-0.3], np.full(len(off_cols), -5.0), np.zeros(n_c)])
-    hi = np.concatenate([np.full(n_d, 400.0), [0.05], np.full(len(off_cols), 5.0), np.full(n_c, 1.0)])
+    off_lim = np.full(len(off_cols), 5.0)
+    if levels is None:
+        lo_head = np.concatenate([np.full(n_d, 0.0), [-0.3]])
+        hi_head = np.concatenate([np.full(n_d, 400.0), [0.05]])
+    else:
+        lo_head = np.full(n_d + len(levels), -np.inf)
+        hi_head = np.full(n_d + len(levels), np.inf)
+        # On a drying track, wear on tyres everyone fitted together looks just like the track changing.
+        # A light pull towards no wear picks one answer; where the data can tell them apart, it wins.
+        ridge = np.zeros((n_c, X.shape[1]))
+        ridge[np.arange(n_c), X.shape[1] - n_c + np.arange(n_c)] = 1.0
+        X, y = np.vstack([X, ridge]), np.concatenate([y, np.zeros(n_c)])
+    lo = np.concatenate([lo_head, -off_lim, np.zeros(n_c)])
+    hi = np.concatenate([hi_head, off_lim, np.full(n_c, 1.0)])
     sol = lsq_linear(X, y, bounds=(lo, hi), lsmr_tol="auto")
-    return np.asarray(sol.x, dtype=np.float64), off_cols
+    return np.asarray(sol.x, dtype=np.float64)
 
 
 def fit_race(race: RaceData) -> FitParams:
@@ -105,9 +145,23 @@ def fit_race(race: RaceData) -> FitParams:
     counts: dict[str, int] = {}
     for _, _, comp, _, _ in rows:
         counts[comp] = counts.get(comp, 0) + 1
-    compounds = [c for c in race.dry_compounds() if counts.get(c, 0) >= 5]
+    compounds = [c for c in race.compounds() if counts.get(c, 0) >= 5]
     rows = [r for r in rows if r[2] in compounds]
-    ref = "MEDIUM" if "MEDIUM" in compounds else max(compounds, key=lambda c: counts[c])
+    levels: Levels | None = None
+    if any(is_wet(c) for c in compounds):
+        # A lap's level needs at least two cars on that kind of tyre.
+        per: dict[tuple[int, str], int] = {}
+        for r in rows:
+            per[(r[1], tyre_kind(r[2]))] = per.get((r[1], tyre_kind(r[2])), 0) + 1
+        levels = {k: i for i, k in enumerate(sorted(k for k, v in per.items() if v >= 2))}
+        rows = [r for r in rows if (r[1], tyre_kind(r[2])) in levels]
+        compounds = [c for c in compounds if any(r[2] == c for r in rows)]
+    # One reference compound per kind of tyre; the levels carry the gap between kinds.
+    kinds: dict[str, list[str]] = {}
+    for c in compounds:
+        kinds.setdefault(tyre_kind(c) if levels is not None else "SLICK", []).append(c)
+    refs = ["MEDIUM" if "MEDIUM" in group else max(group, key=lambda c: counts[c]) for group in kinds.values()]
+    off_cols = [c for c in compounds if c not in refs]
     drivers = sorted({r[0] for r in rows})
 
     keep = np.ones(len(rows), dtype=bool)
@@ -115,9 +169,9 @@ def fit_race(race: RaceData) -> FitParams:
     while True:  # up to 3 rounds of fitting and trimming outliers
         rounds += 1
         sub = [r for r, k in zip(rows, keep, strict=True) if k]
-        beta, off_cols = _solve(sub, drivers, compounds, ref)
+        beta = _solve(sub, drivers, compounds, off_cols, levels)
         # Residuals on every row so trimmed rows can come back in.
-        X_full, y_full = _design(rows, drivers, compounds, ref, off_cols)
+        X_full, y_full = _design(rows, drivers, compounds, off_cols, levels)
         resid = y_full - X_full @ beta
         mad = float(np.median(np.abs(resid[keep] - np.median(resid[keep])))) or 0.1
         new_keep = np.abs(resid) <= max(3.5 * 1.4826 * mad, 0.5)
@@ -128,20 +182,25 @@ def fit_race(race: RaceData) -> FitParams:
             break
 
     n_d = len(drivers)
+    n_mid = 1 if levels is None else len(levels)
     base = {code: float(beta[i]) for i, code in enumerate(drivers)}
-    fuel = float(beta[n_d])
-    offset = {ref: 0.0}
+    fuel = float(beta[n_d]) if levels is None else 0.0
+    offset = dict.fromkeys(refs, 0.0)
     for i, c in enumerate(off_cols):
-        offset[c] = float(beta[n_d + 1 + i])
-    deg = {c: float(beta[n_d + 1 + len(off_cols) + i]) for i, c in enumerate(compounds)}
+        offset[c] = float(beta[n_d + n_mid + i])
+    deg = {c: float(beta[n_d + n_mid + len(off_cols) + i]) for i, c in enumerate(compounds)}
     resid_kept = resid[keep]
+    level_by_lap: dict[str, list[float | None]] = {}
+    for (lap, kind), i in (levels or {}).items():
+        if 0 < lap <= race.total_laps:
+            level_by_lap.setdefault(kind, [None] * race.total_laps)[lap - 1] = float(beta[n_d + i])
 
     driver_compounds: dict[str, list[str]] = {}
     for d in race.drivers:
         driver_compounds[d.code] = sorted({lap.compound for lap in d.laps if lap.compound in compounds})
 
     params = FitParams(
-        reference_compound=ref,
+        reference_compound=refs[0],
         base=base,
         fuel_per_lap=fuel,
         compound_offset=offset,
@@ -156,29 +215,63 @@ def fit_race(race: RaceData) -> FitParams:
         clean_mae=float(np.mean(np.abs(resid_kept))),
         clean_rmse=float(np.sqrt(np.mean(resid_kept**2))),
         driver_compounds=driver_compounds,
+        level_by_lap=level_by_lap,
     )
+    estimate_missing_compounds(race.season, params)
     _fit_base_for_missing(race, params)
     _fit_pit_losses(race, params)
     return params
 
 
 def _design(
-    rows: list[CleanRow], drivers: list[str], compounds: list[str], ref: str, off_cols: list[str]
+    rows: list[CleanRow], drivers: list[str], compounds: list[str], off_cols: list[str], levels: Levels | None
 ) -> tuple[FloatArray, FloatArray]:
     n_d, n_c = len(drivers), len(compounds)
+    n_mid = 1 if levels is None else len(levels)
     d_idx = {c: i for i, c in enumerate(drivers)}
     c_idx = {c: i for i, c in enumerate(compounds)}
     o_idx = {c: i for i, c in enumerate(off_cols)}
-    X = np.zeros((len(rows), n_d + 1 + len(off_cols) + n_c))
+    X = np.zeros((len(rows), n_d + n_mid + len(off_cols) + n_c))
     y = np.zeros(len(rows))
     for r, (code, lap, comp, age, t) in enumerate(rows):
         X[r, d_idx[code]] = 1.0
-        X[r, n_d] = lap
+        if levels is None:
+            X[r, n_d] = lap
+        else:
+            X[r, n_d + levels[(lap, tyre_kind(comp))]] = 1.0
         if comp in o_idx:
-            X[r, n_d + 1 + o_idx[comp]] = 1.0
-        X[r, n_d + 1 + len(off_cols) + c_idx[comp]] = age
+            X[r, n_d + n_mid + o_idx[comp]] = 1.0
+        X[r, n_d + n_mid + len(off_cols) + c_idx[comp]] = age
         y[r] = t
     return X, y
+
+
+def offered_dry_compounds(season: int, fitted: list[str]) -> list[str]:
+    """The race's dry compounds: soft, medium and hard from 2019; before that, the range that was run."""
+    if season >= 2019:
+        return DRY_SET_FROM_2019
+    idx = [DRY_ORDER.index(c) for c in fitted if c in DRY_ORDER]
+    return DRY_ORDER[min(idx) : max(idx) + 1] if idx else []
+
+
+def estimate_missing_compounds(season: int, params: FitParams) -> None:
+    """Give a dry compound nobody ran the offset and wear on the line through its two nearest neighbours."""
+    fitted = [c for c in DRY_ORDER if c in params.deg_per_lap]
+    if len(fitted) < 2:
+        return
+    for c in offered_dry_compounds(season, fitted):
+        if c in params.deg_per_lap:
+            continue
+        i = DRY_ORDER.index(c)
+        near = sorted(fitted, key=lambda f: (abs(DRY_ORDER.index(f) - i), DRY_ORDER.index(f)))[:2]
+        a, b = sorted(near, key=DRY_ORDER.index)
+        ia, ib = DRY_ORDER.index(a), DRY_ORDER.index(b)
+        w = (i - ia) / (ib - ia)
+        off_a, off_b = params.compound_offset.get(a, 0.0), params.compound_offset.get(b, 0.0)
+        params.compound_offset[c] = off_a + w * (off_b - off_a)
+        deg_a, deg_b = params.deg_per_lap[a], params.deg_per_lap[b]
+        params.deg_per_lap[c] = min(max(deg_a + w * (deg_b - deg_a), 0.0), 1.0)
+        params.estimated_compounds.append(c)
 
 
 def _fit_base_for_missing(race: RaceData, params: FitParams) -> None:
@@ -222,10 +315,12 @@ def _fit_pit_losses(race: RaceData, params: FitParams) -> None:
                 continue
             neutral = lap.status in NEUTRAL_STATUSES or out.status in NEUTRAL_STATUSES
             if not neutral:
-                if lap.compound not in DRY_EXCLUDED:
-                    ins.append(lt[n] - params.lap_time(d.code, n, lap.compound, lap.tyre_age))
-                if out.compound not in DRY_EXCLUDED:
-                    outs.append(lt[n + 1] - params.lap_time(d.code, n + 1, out.compound, out.tyre_age))
+                m_in = params.lap_time(d.code, n, lap.compound, lap.tyre_age)
+                m_out = params.lap_time(d.code, n + 1, out.compound, out.tyre_age)
+                if lap.compound in params.deg_per_lap and m_in is not None:
+                    ins.append(lt[n] - m_in)
+                if out.compound in params.deg_per_lap and m_out is not None:
+                    outs.append(lt[n + 1] - m_out)
             if n in field and n + 1 in field:
                 total = (lt[n] - field[n]) + (lt[n + 1] - field[n + 1])
                 (fm_neutral if neutral else fm_green).append(total)
