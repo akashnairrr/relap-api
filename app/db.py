@@ -11,6 +11,21 @@ import psycopg
 from psycopg.rows import dict_row
 
 ENGINE_VERSION = "v1.0"
+
+
+def _load_dotenv() -> None:
+    """Read KEY=value lines from .env in the repo root, without overriding the environment."""
+    path = Path(__file__).resolve().parent.parent / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip())
+
+
+_load_dotenv()
 DEFAULT_URL = "postgresql://sim:sim@localhost:5432/strategysim"
 
 
