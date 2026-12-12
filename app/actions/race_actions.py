@@ -1,0 +1,94 @@
+"""One function per use case. Routers call these; these call the store and the simulator."""
+
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings
+from app.errors import DomainError, ErrorCode
+from app.models.race_crud_models import (
+    DriverOut,
+    ModelNumbersOut,
+    RaceDetailOut,
+    RaceListOut,
+    RaceSummaryOut,
+    SimulateIn,
+    StintOut,
+)
+from app.services import race_store
+from app.services.race_store import ModelCache
+from app.services.simulator import RaceModel, Stint, StrategyError, real_stints, simulate
+
+from .season_actions import DATA_NOTE, FIRST_SEASON
+
+
+async def list_races(session: AsyncSession, settings: Settings, season: int) -> RaceListOut:
+    if season < FIRST_SEASON and not (season == 0 and settings.SHOW_DEMO):
+        return RaceListOut(season=season, races=[], note=DATA_NOTE)
+    rows = await race_store.list_races(session, season)
+    return RaceListOut(season=season, races=[RaceSummaryOut(**r) for r in rows], note=DATA_NOTE)
+
+
+async def _load(session: AsyncSession, cache: ModelCache, season: int, rnd: int) -> RaceModel:
+    model = await cache.get(session, season, rnd)
+    if model is None:
+        raise DomainError(
+            ErrorCode.RACE_NOT_PROCESSED, "This race hasn't been processed yet.", {"season": season, "round": rnd}
+        )
+    return model
+
+
+async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: int) -> RaceDetailOut:
+    model = await _load(session, cache, season, rnd)
+    r, p = model.race, model.params
+    drivers = [
+        DriverOut(
+            code=d.code,
+            name=d.name,
+            team=d.team,
+            grid=d.grid,
+            official_position=d.finish_position,
+            status=d.status,
+            laps=d.laps_completed,
+            real_stints=[StintOut(**s) for s in real_stints(d)],
+            compounds_run=p.driver_compounds.get(d.code, []),
+        )
+        for d in r.drivers
+    ]
+    drivers.sort(key=lambda x: (x.official_position is None, x.official_position or 99))
+    return RaceDetailOut(
+        season=r.season,
+        round=r.round,
+        event_name=r.event_name,
+        circuit=r.circuit,
+        total_laps=r.total_laps,
+        is_demo=r.is_demo,
+        compounds=sorted(p.deg_per_lap, key=lambda c: p.compound_offset.get(c, 0.0)),
+        drivers=drivers,
+        model=ModelNumbersOut(
+            pit_loss=round(p.pit_in_loss + p.pit_out_loss, 1),
+            sc_pit_factor=round(p.sc_pit_factor, 2),
+            overtake_threshold=p.overtake_threshold,
+            deg_per_lap={c: round(v, 3) for c, v in p.deg_per_lap.items()},
+            compound_offset={c: round(v, 3) for c, v in p.compound_offset.items()},
+            clean_lap_error=round(p.clean_mae, 3),
+        ),
+        quality=model.quality,
+    )
+
+
+async def simulate_race(
+    session: AsyncSession, cache: ModelCache, season: int, rnd: int, body: SimulateIn
+) -> dict[str, Any]:
+    model = await _load(session, cache, season, rnd)
+    try:
+        model.race.driver(body.driver)
+    except KeyError:
+        raise DomainError(
+            ErrorCode.DRIVER_NOT_IN_RACE, f"{body.driver} didn't start this race.", {"driver": body.driver}
+        ) from None
+    stints = [Stint(s.compound.upper(), s.start_lap, s.end_lap) for s in body.stints]
+    try:
+        return simulate(model, body.driver, stints)
+    except StrategyError as e:
+        raise DomainError(ErrorCode.INVALID_STRATEGY, str(e)) from None

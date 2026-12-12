@@ -1,0 +1,10 @@
+[run]
+source = app
+omit =
+    app/tests/*
+    app/main.py
+    app/lib/lifespan.py
+    app/scripts/*
+
+[report]
+show_missing = True

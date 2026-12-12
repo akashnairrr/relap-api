@@ -1,0 +1,28 @@
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Query
+
+from app.actions import race_actions
+from app.errors import ERRORS
+from app.lib.db import SessionDep
+from app.lib.dependencies import ModelCacheDep, SettingsDep
+from app.models.race_crud_models import RaceDetailOut, RaceListOut, SimulateIn
+
+router = APIRouter(prefix="/api/races", tags=["races"], responses=ERRORS)
+
+
+@router.get("")
+async def races(session: SessionDep, settings: SettingsDep, season: Annotated[int, Query()]) -> RaceListOut:
+    return await race_actions.list_races(session, settings, season)
+
+
+@router.get("/{season}/{rnd}")
+async def race(session: SessionDep, cache: ModelCacheDep, season: int, rnd: int) -> RaceDetailOut:
+    return await race_actions.get_race(session, cache, season, rnd)
+
+
+@router.post("/{season}/{rnd}/simulate")
+async def run_simulation(
+    session: SessionDep, cache: ModelCacheDep, season: int, rnd: int, body: SimulateIn
+) -> dict[str, Any]:
+    return await race_actions.simulate_race(session, cache, season, rnd, body)

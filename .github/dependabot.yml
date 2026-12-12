@@ -1,0 +1,30 @@
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      patch:
+        update-types: [patch]
+      minor:
+        update-types: [minor]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+      # Lint tools are bumped by hand, together with their config
+      - dependency-name: ruff
+      - dependency-name: mypy
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

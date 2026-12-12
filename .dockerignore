@@ -1,0 +1,12 @@
+.venv
+.git
+.github
+**/__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.fastf1-cache
+.env
+.env.dev
+test-results
+htmlcov

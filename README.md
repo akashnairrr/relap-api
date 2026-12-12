@@ -1,4 +1,4 @@
-# ReLap: backend (private)
+# ReLap API (private)
 
 Pick a past race (2018 onward), change one driver's tyre strategy, and see how the race would have gone, lap by lap, next to what really happened. This repo is the Python side: the simulator engine, the FastAPI API and the FastF1 data job. The Next.js site is in `relap-web`.
 
@@ -6,67 +6,76 @@ Races before 2018 are left out: lap-by-lap tyre data only exists from 2018.
 
 ## What's where
 
-- `relap/`: the simulator engine. Plain Python with no web framework, so the API, the data job and the tests all use the same code.
-  - `fit.py` fits one race's lap-time model: driver pace, fuel, and wear and pace per compound, from clean green-flag laps, plus pit loss.
-  - `engine.py` runs a what-if: one driver's new stints, everyone else replays their real race. With no change it returns the real race exactly.
-  - `quality.py` checks each fitted race: the no-change run, and how close the model gets on its own.
-  - `summary.py` writes the plain-language summary and the confidence note.
-  - `synthetic.py` is a made-up demo race used by the tests and for working on the site.
-- `jobs/`: the data step. `fastf1_loader.py` is the only code that imports FastF1.
-- `app/`: the FastAPI app and the Postgres schema. The API never calls FastF1; it loads the stored model.
+```
+app/
+  main.py            builds the app: logging, errors, CORS, request ids, routers
+  config/config.py   Settings (from the environment or .env.dev) and get_settings()
+  routers/           HTTP only: health, seasons, races
+  actions/           one function per use case
+  services/
+    simulator/       the engine: fit.py, engine.py, quality.py, summary.py, synthetic.py
+    race_store.py    every database query
+    fastf1_loader.py the only module that imports FastF1
+  models/            SQLAlchemy tables and API schemas
+  errors/            error codes and handlers
+  lib/               lifespan, database engine, logging
+  scripts/precompute.py  the data job
+  tests/
+alembic/             database migrations
+```
 
 ## Run it on your computer
 
-You need Python 3.11 or newer, and Docker Desktop for Postgres (or any Postgres 14+).
+You need [uv](https://docs.astral.sh/uv/) and Docker Desktop. On Windows, run the `make` targets' commands by hand if you don't have `make`; they're in the Makefile.
 
 ```bash
-docker compose up -d                      # Postgres on localhost:5432
-python -m venv .venv
-source .venv/bin/activate                 # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env                      # Windows: copy .env.example .env
-
-python -m jobs.cli init-db                # create the tables
-python -m jobs.cli demo                   # optional: the made-up demo race
+make install          # uv sync --locked --all-groups
+make env              # creates .env.dev from .env.example
+make db               # Postgres in Docker
+make migrate          # uv run alembic upgrade head
+make demo             # optional: the made-up demo race
+make dev              # API on http://localhost:8000 (docs at /docs)
 ```
+
+Or run Postgres and the API together in Docker: `docker compose up --build`.
 
 ### Load real races (needs internet)
 
 One command per race. The race can be a round number or a name:
 
 ```bash
-python -m jobs.cli race 2021 Spain
-python -m jobs.cli race 2023 4
+uv run python -m app.scripts.precompute race 2021 Spain
+uv run python -m app.scripts.precompute race 2023 4
 ```
 
 Or a whole season (skips races that haven't happened yet, and wet races, which v1 doesn't cover):
 
 ```bash
-python -m jobs.cli season 2021
+uv run python -m app.scripts.precompute season 2021
 ```
 
 The first load of a race takes a minute or two while FastF1 downloads it; after that it's cached in `.fastf1-cache/`. Each run prints a fit report: tyre wear per compound, pit loss, whether the no-change run matches the real race, and how close the model gets on its own.
 
-### Start the API
+## API
 
-```bash
-uvicorn app.main:app --reload --port 8000
-```
-
-Settings come from `.env` (database address, whether to show the demo race).
-
-Endpoints:
-
+- `GET /api/health`
 - `GET /api/seasons`
 - `GET /api/races?season=2021`
 - `GET /api/races/{season}/{round}`: drivers, real strategies, fitted numbers, quality checks
 - `POST /api/races/{season}/{round}/simulate` with `{"driver": "HAM", "stints": [{"compound": "MEDIUM", "start_lap": 1, "end_lap": 20}, {"compound": "HARD", "start_lap": 21, "end_lap": 66}]}`
 
-### Tests
+Errors always come back as `{"detail", "code", "params", "request_id"}`.
+
+## Checks
 
 ```bash
-pytest -q
+make lint             # ruff check + ruff format --check
+make typecheck        # mypy, strict
+make test_local       # pytest against the Docker Postgres
+make test             # everything in Docker, as CI runs it
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint, types and tests on pull requests and pushes to `dev` and `main`. The `ci` job is the one to require in branch rules.
 
 ## How the simulation works (v1)
 

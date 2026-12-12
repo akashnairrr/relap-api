@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:16
+    container_name: relap-db
+    environment:
+      POSTGRES_USER: sim
+      POSTGRES_PASSWORD: sim
+      POSTGRES_DB: relap
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sim -d relap"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [relap]
+
+  api:
+    build: .
+    container_name: relap-api
+    env_file: .env.dev
+    environment:
+      DATABASE_URL: postgresql+asyncpg://sim:sim@db:5432/relap
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./app:/code/app
+      - ./.fastf1-cache:/code/.fastf1-cache
+    networks: [relap]
+
+volumes:
+  pgdata:
+
+networks:
+  relap:
+    driver: bridge

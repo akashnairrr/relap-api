@@ -1,0 +1,49 @@
+"""App settings, read from the environment or .env.dev. The app refuses to start if a required value is missing."""
+
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Environment(StrEnum):
+    LOCAL = "local"
+    TEST = "test"
+    DEV = "dev"
+    STAGING = "staging"
+    PROD = "prod"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env.dev", hide_input_in_errors=True, extra="ignore")
+
+    ENVIRONMENT: Environment = Environment.LOCAL
+    DATABASE_URL: SecretStr = Field(..., repr=False)
+    DB_POOL_SIZE: int = Field(5, ge=1)
+    DB_POOL_TIMEOUT: float = Field(5.0, gt=0)
+    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    SHOW_DEMO: bool = False
+    FASTF1_CACHE: Path = ROOT / ".fastf1-cache"
+    MODEL_CACHE_SIZE: int = Field(32, ge=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> "Settings":
+        url = self.DATABASE_URL.get_secret_value()
+        if not url.startswith("postgresql+asyncpg://"):
+            raise ValueError("DATABASE_URL must start with postgresql+asyncpg://")
+        if self.ENVIRONMENT == Environment.PROD and self.SHOW_DEMO:
+            raise ValueError("SHOW_DEMO must be off in prod")
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def app_version() -> str:
+    return (ROOT / "VERSION").read_text(encoding="utf-8").strip()

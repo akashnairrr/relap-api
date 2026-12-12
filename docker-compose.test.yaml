@@ -1,0 +1,21 @@
+# Test override: docker compose -f docker-compose.yaml -f docker-compose.test.yaml ...
+services:
+  db:
+    container_name: relap-db-test
+    environment:
+      POSTGRES_DB: relap_test
+    ports: !reset []
+    volumes: !reset []
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sim -d relap_test"]
+
+  api:
+    container_name: relap-api-test
+    env_file: !reset []
+    environment:
+      ENVIRONMENT: test
+      SHOW_DEMO: "true"
+      DATABASE_URL: postgresql+asyncpg://sim:sim@db:5432/relap_test
+    ports: !reset []
+    volumes:
+      - ./test-results:/code/test-results

@@ -1,0 +1,124 @@
+"""Postgres queries for races and fitted models. Every function takes an AsyncSession."""
+
+import datetime as dt
+from collections import OrderedDict
+from typing import Any
+
+from sqlalchemy import Integer, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import PrecomputeRun, Race, RaceModelRecord
+from app.services.simulator import RaceModel
+
+ENGINE_VERSION = "v1.0"
+
+
+async def list_races(session: AsyncSession, season: int) -> list[dict[str, Any]]:
+    model_only = RaceModelRecord.quality["model_only"]
+    stmt = (
+        select(
+            Race.season,
+            Race.round,
+            Race.event_name,
+            Race.country,
+            Race.location,
+            Race.race_date,
+            Race.is_demo,
+            RaceModelRecord.fitted_at.is_not(None).label("available"),
+            model_only["within_one"].astext.cast(Integer).label("within_one"),
+            model_only["drivers"].astext.cast(Integer).label("drivers"),
+        )
+        .outerjoin(RaceModelRecord, (RaceModelRecord.season == Race.season) & (RaceModelRecord.round == Race.round))
+        .where(Race.season == season)
+        .order_by(Race.round)
+    )
+    rows = await session.execute(stmt)
+    return [dict(row._mapping) for row in rows]
+
+
+async def fitted_at(session: AsyncSession, season: int, rnd: int) -> dt.datetime | None:
+    stmt = select(RaceModelRecord.fitted_at).where(RaceModelRecord.season == season, RaceModelRecord.round == rnd)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+class ModelCache:
+    """Keeps recently used race models in memory, keyed by when they were fitted, so a refit is picked up."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self._items: OrderedDict[tuple[int, int, dt.datetime], RaceModel] = OrderedDict()
+
+    async def get(self, session: AsyncSession, season: int, rnd: int) -> RaceModel | None:
+        when = await fitted_at(session, season, rnd)
+        if when is None:
+            return None
+        key = (season, rnd, when)
+        if key in self._items:
+            self._items.move_to_end(key)
+            return self._items[key]
+        stmt = select(RaceModelRecord.model).where(RaceModelRecord.season == season, RaceModelRecord.round == rnd)
+        data = (await session.execute(stmt)).scalar_one()
+        model = RaceModel.from_dict(data)
+        self._items[key] = model
+        while len(self._items) > self.size:
+            self._items.popitem(last=False)
+        return model
+
+
+async def upsert_race(
+    session: AsyncSession,
+    *,
+    season: int,
+    rnd: int,
+    event_name: str,
+    country: str | None = None,
+    location: str | None = None,
+    race_date: dt.date | None = None,
+    is_demo: bool = False,
+) -> None:
+    values = {
+        "season": season,
+        "round": rnd,
+        "event_name": event_name,
+        "country": country,
+        "location": location,
+        "race_date": race_date,
+        "is_demo": is_demo,
+    }
+    stmt = insert(Race).values(**values)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[Race.season, Race.round],
+        set_={k: stmt.excluded[k] for k in ("event_name", "country", "location", "race_date", "is_demo")},
+    )
+    await session.execute(stmt)
+
+
+async def save_model(
+    session: AsyncSession, season: int, rnd: int, model: RaceModel, fastf1_version: str | None
+) -> None:
+    values = {
+        "season": season,
+        "round": rnd,
+        "model": model.to_dict(),
+        "quality": model.quality,
+        "engine_version": ENGINE_VERSION,
+        "fastf1_version": fastf1_version,
+    }
+    stmt = insert(RaceModelRecord).values(**values)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[RaceModelRecord.season, RaceModelRecord.round],
+        set_={
+            "model": stmt.excluded.model,
+            "quality": stmt.excluded.quality,
+            "engine_version": stmt.excluded.engine_version,
+            "fastf1_version": stmt.excluded.fastf1_version,
+            "fitted_at": dt.datetime.now(dt.UTC),
+        },
+    )
+    await session.execute(stmt)
+
+
+async def log_run(session: AsyncSession, season: int, rnd: int | None, *, ok: bool, message: str) -> None:
+    session.add(PrecomputeRun(season=season, round=rnd, ok=ok, message=message[:2000]))
+    await session.flush()

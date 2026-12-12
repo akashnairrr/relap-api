@@ -1,0 +1,29 @@
+required-version = "==0.16.9"
+target-version = "py312"
+line-length = 120
+extend-exclude = [".venv", "alembic/versions"]
+
+[lint]
+select = [
+    "F", "E", "W", "I", "UP", "B", "C4", "ASYNC", "LOG", "T10", "T20", "PIE", "SIM", "DTZ", "PERF",
+    "TID", "RUF", "PGH", "PLE", "PLW", "ANN", "S", "FAST", "N", "ERA", "FURB", "RET503",
+]
+ignore = [
+    "E501",    # line length is left to the formatter
+    "PLW2901", # reassigning a loop variable is clear in the numeric code
+    "N803",    # argument names like X follow the maths (design matrix)
+    "N806",    # same, for local variables
+]
+
+[lint.per-file-ignores]
+"app/tests/**" = ["ANN", "S101", "S105", "S106", "PLW0603"]
+"app/scripts/**" = ["T20"]   # the data job prints its fit report
+"alembic/**" = ["ANN", "ERA"]
+
+[lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body", "fastapi.Header"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
