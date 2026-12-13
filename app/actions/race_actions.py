@@ -17,7 +17,7 @@ from app.models.race_crud_models import (
 )
 from app.services import race_store
 from app.services.race_store import ModelCache
-from app.services.simulator import RaceModel, Stint, StrategyError, real_stints, simulate
+from app.services.simulator import RaceModel, Stint, StrategyError, real_stints, simulate, timing_doubts
 from app.services.simulator.model import compound_order
 
 from .season_actions import DATA_NOTE, FIRST_SEASON
@@ -43,9 +43,17 @@ async def _load(session: AsyncSession, cache: ModelCache, season: int, rnd: int)
     return model
 
 
+def _timing_note(official: int, road: int) -> str:
+    return (
+        f"Their lap times put them P{road} at the flag, but the official result is P{official}, "
+        "so their timing data looks wrong. What-ifs for them may be off."
+    )
+
+
 async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: int) -> RaceDetailOut:
     model = await _load(session, cache, season, rnd)
     r, p = model.race, model.params
+    doubts = timing_doubts(model.quality)
     drivers = [
         DriverOut(
             code=d.code,
@@ -58,6 +66,7 @@ async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: i
             real_stints=[StintOut(**s) for s in real_stints(d)],
             compounds_run=p.driver_compounds.get(d.code, []),
             can_change=d.laps_completed > 0,
+            timing_note=_timing_note(*doubts[d.code]) if d.code in doubts else None,
         )
         for d in r.drivers
     ]

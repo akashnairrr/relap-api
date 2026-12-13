@@ -78,9 +78,11 @@ def real_stints(driver: DriverData) -> list[dict[str, Any]]:
                     "end_lap": lap.lap,
                     "compounds": [],
                     "start_age": lap.tyre_age or 1,
+                    "estimated": False,
                 }
             )
         out[-1]["end_lap"] = lap.lap
+        out[-1]["estimated"] = out[-1]["estimated"] or lap.estimated
         if lap.compound not in UNKNOWN_COMPOUNDS:
             out[-1]["compounds"].append(lap.compound)
     result = []
@@ -93,6 +95,7 @@ def real_stints(driver: DriverData) -> list[dict[str, Any]]:
                 "start_lap": s["start_lap"],
                 "end_lap": s["end_lap"],
                 "start_age": int(s["start_age"]),
+                "estimated": bool(s["estimated"]),
             }
         )
     return result

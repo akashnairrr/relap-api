@@ -8,6 +8,7 @@ import numpy as np
 
 from .engine import Stint, classify, positions_by_lap, real_stints, simulate
 from .fit import DEFAULT_PIT_IN, DEFAULT_PIT_OUT, fit_race, lap_times
+from .guess import guess_unknown_stints
 from .model import NEUTRAL_STATUSES, UNKNOWN_COMPOUNDS, RaceData, RaceModel
 
 
@@ -67,6 +68,20 @@ def baseline_check(model: RaceModel) -> dict[str, Any]:
     return {"max_time_error": worst, "position_mismatches": mismatches}
 
 
+# Places between a driver's official finish and where their lap times put them at the flag before their timing
+# is called unreliable. Time penalties rarely move a driver this far.
+TIMING_GAP = 5
+
+
+def timing_doubts(quality: dict[str, Any]) -> dict[str, tuple[int, int]]:
+    """Drivers whose lap times put them far from their official finish: code -> (official, on the road)."""
+    out = {}
+    for x in quality.get("data_check", {}).get("differences", []):
+        if x["official"] and abs(x["official"] - x["on_the_road"]) >= TIMING_GAP:
+            out[x["code"]] = (int(x["official"]), int(x["on_the_road"]))
+    return out
+
+
 def data_check(race: RaceData) -> dict[str, Any]:
     """Compare finishing order from lap times with the official classification."""
     times = {d.code: {lap.lap: lap.time for lap in d.laps} for d in race.drivers}
@@ -81,8 +96,10 @@ def data_check(race: RaceData) -> dict[str, Any]:
 
 def build_model(race: RaceData) -> RaceModel:
     params = fit_race(race)
+    guessed = guess_unknown_stints(race, params)
     model = RaceModel(race=race, params=params, quality={})
     model.quality = {
+        "guessed_tyres": guessed,
         "model_only": model_only_replay(model),
         "data_check": data_check(race),
         "pit_loss_default": params.pit_in_loss == DEFAULT_PIT_IN and params.pit_out_loss == DEFAULT_PIT_OUT,

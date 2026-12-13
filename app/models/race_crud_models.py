@@ -38,6 +38,8 @@ class StintOut(BaseModel):
     start_lap: int
     end_lap: int
     start_age: int | None = None
+    # The timing data had no compound for this stint, so it was guessed from its lap times
+    estimated: bool = False
 
 
 class DriverOut(BaseModel):
@@ -52,6 +54,8 @@ class DriverOut(BaseModel):
     compounds_run: list[str]
     # False for a driver with no laps to change (didn't start, or no timing data); status says why
     can_change: bool = True
+    # Set when the lap times put the driver far from their official finish, so their timing looks wrong
+    timing_note: str | None = None
 
 
 class ModelNumbersOut(BaseModel):

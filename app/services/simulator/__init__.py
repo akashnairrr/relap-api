@@ -2,7 +2,7 @@
 
 from .engine import Stint, StrategyError, real_stints, simulate
 from .model import LOADER_VERSION, NonStarter, RaceData, RaceModel
-from .quality import build_model
+from .quality import build_model, timing_doubts
 
 __all__ = [
     "LOADER_VERSION",
@@ -14,4 +14,5 @@ __all__ = [
     "build_model",
     "real_stints",
     "simulate",
+    "timing_doubts",
 ]

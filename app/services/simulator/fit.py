@@ -32,6 +32,7 @@ from .model import (
     YELLOW,
     DriverData,
     FitParams,
+    Lap,
     RaceData,
     is_wet,
     tyre_kind,
@@ -84,20 +85,25 @@ def lap_times(driver: DriverData) -> dict[int, float]:
     return out
 
 
+def is_clean(lap: Lap, prev: Lap | None) -> bool:
+    """A racing lap worth fitting to: not lap 1, not a pit lap, green or yellow, and not just after a neutralisation."""
+    if lap.lap == 1 or lap.pit_in or lap.pit_out:
+        return False
+    if lap.status not in (GREEN, YELLOW) or not lap.accurate:
+        return False
+    return prev is None or (prev.status not in NEUTRAL_STATUSES and not prev.pit_in)
+
+
 def _clean_rows(race: RaceData) -> list[CleanRow]:
     rows: list[CleanRow] = []
     for d in race.drivers:
         lt = lap_times(d)
         laps = d.lap_map()
         for n, lap in laps.items():
-            prev = laps.get(n - 1)
-            if n == 1 or lap.pit_in or lap.pit_out:
+            if not is_clean(lap, laps.get(n - 1)):
                 continue
-            if lap.status not in (GREEN, YELLOW) or not lap.accurate:
-                continue
-            if prev is not None and (prev.status in NEUTRAL_STATUSES or prev.pit_in):
-                continue
-            if lap.compound is None or lap.compound in UNKNOWN_COMPOUNDS or lap.tyre_age is None:
+            # Guessed compounds stay out of the fit, so a refit guesses them again from the real data alone.
+            if lap.compound is None or lap.compound in UNKNOWN_COMPOUNDS or lap.tyre_age is None or lap.estimated:
                 continue
             if lt[n] > 0:
                 rows.append((d.code, n, lap.compound, lap.tyre_age, lt[n]))

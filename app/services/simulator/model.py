@@ -52,6 +52,7 @@ class Lap:
     status: str = GREEN
     accurate: bool = True
     position: int | None = None  # official running position, for data checks
+    estimated: bool = False  # the timing data had no compound for this stint, so it was guessed from lap times
 
 
 @dataclass

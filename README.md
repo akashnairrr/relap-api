@@ -57,6 +57,8 @@ When the engine changes (`ENGINE_VERSION` in `services/race_store.py`), the API 
 
 Drivers who are in the official result but have no laps in the timing data (usually they didn't start) are listed in the race with `can_change: false`.
 
+A stint the timing data has no compound for gets one guessed from its lap times: the fitted compound whose model sits closest to its clean laps. Its stint comes back with `estimated: true`, and the guess is left out of the fit. A driver whose lap times put them 5 or more places from their official finish gets a `timing_note`, because their timing data looks wrong.
+
 The first load of a race takes a minute or two while FastF1 downloads it; after that it's cached in `.fastf1-cache/`. Each run prints a fit report: tyre wear per compound, pit loss, whether the no-change run matches the real race, and how close the model gets on its own.
 
 ## API
