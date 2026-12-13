@@ -12,6 +12,8 @@ class ErrorCode(StrEnum):
     DRIVER_NOT_IN_RACE = "driver_not_in_race"
     INVALID_STRATEGY = "invalid_strategy"
     VALIDATION_ERROR = "validation_error"
+    RATE_LIMITED = "rate_limited"
+    BUSY = "busy"
     INTERNAL_ERROR = "internal_error"
 
 
@@ -21,6 +23,8 @@ STATUS: dict[ErrorCode, int] = {
     ErrorCode.DRIVER_NOT_IN_RACE: 404,
     ErrorCode.INVALID_STRATEGY: 400,
     ErrorCode.VALIDATION_ERROR: 422,
+    ErrorCode.RATE_LIMITED: 429,
+    ErrorCode.BUSY: 503,
     ErrorCode.INTERNAL_ERROR: 500,
 }
 
@@ -44,7 +48,9 @@ ERRORS: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorBody, "description": "The request breaks a rule"},
     404: {"model": ErrorBody, "description": "Not found"},
     422: {"model": ErrorBody, "description": "Invalid request body or parameters"},
+    429: {"model": ErrorBody, "description": "Too many simulations from this client; see Retry-After"},
     500: {"model": ErrorBody, "description": "Unexpected error"},
+    503: {"model": ErrorBody, "description": "Too many simulations running; see Retry-After"},
 }
 
 __all__ = ["ERRORS", "STATUS", "DomainError", "ErrorBody", "ErrorCode"]

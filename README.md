@@ -82,6 +82,8 @@ The API runs on Render's free plan (Frankfurt), the database on Neon, and the si
 
 Errors always come back as `{"detail", "code", "params", "request_id"}`.
 
+Simulations are limited, because they're the one CPU-heavy call and the free plan has a tenth of a CPU. Each visitor gets `SIMULATE_PER_MINUTE` (30) a minute; past that they get a 429 with `Retry-After`. Browsers reach the API only through the site, so the site names the visitor: it sends `X-Relap-Client-IP` with `X-Relap-Proxy-Secret`, and the API trusts that address only when the secret matches `PROXY_SECRET` (the site's `API_PROXY_SECRET`, the same value). Any other caller is counted by its connection address, which behind Render's load balancer puts every direct caller in one shared limit. At most `SIMULATE_CONCURRENCY` (2) run at once, off the event loop; a request that can't get a slot within `SIMULATE_WAIT` (2) seconds gets a 503. Request fields have size caps (driver code up to 8 characters, compound up to 16, laps up to 200, at most 6 stints).
+
 ## Checks
 
 ```bash

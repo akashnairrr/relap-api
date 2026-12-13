@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     MODEL_CACHE_SIZE: int = Field(32, ge=1)
     # On start, refit in the background any race fitted by an older engine, from its stored race data
     REFIT_ON_START: bool = True
+    # Simulations each client may run per minute (see app/lib/limits.py for how a client is told apart)
+    SIMULATE_PER_MINUTE: int = Field(30, ge=1)
+    # Shared with the site (relap-web's API_PROXY_SECRET). Only a request carrying it may say which visitor it's for.
+    PROXY_SECRET: SecretStr | None = Field(None, repr=False)
+    # Simulations that may run at once; more wait up to SIMULATE_WAIT seconds, then get a 503
+    SIMULATE_CONCURRENCY: int = Field(2, ge=1)
+    SIMULATE_WAIT: float = Field(2.0, ge=0)
 
     @model_validator(mode="after")
     def _check(self) -> "Settings":
