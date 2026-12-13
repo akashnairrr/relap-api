@@ -1,4 +1,4 @@
-# ReLap API (private)
+# ReLap API
 
 Pick a past race (2018 onward), change one driver's tyre strategy, and see how the race would have gone, lap by lap, next to what really happened. This repo is the Python side: the simulator engine, the FastAPI API and the FastF1 data job. The Next.js site is in `relap-web`.
 
