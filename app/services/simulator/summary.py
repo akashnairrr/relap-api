@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .model import RaceModel, tyre_kind
+from .model import NEUTRAL_STATUSES, RaceModel, tyre_kind
 
 COMPOUND_SHORT = {
     "HYPERSOFT": "hypersoft",
@@ -37,6 +37,16 @@ def _names(codes: list[str], names: dict[str, str]) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
+def _reaction_lines(reactions: list[dict[str, Any]], names: dict[str, str]) -> list[str]:
+    lines = []
+    for r in reactions:
+        who, lap, was = names.get(r["driver"], r["driver"]), r["lap"], r["from_lap"]
+        how = "pitting" if r["reason"] == "cover" else "stopping under the safety car too"
+        instead = f" instead of {was}" if was is not None else ""
+        lines.append(f"{who} answers by {how}, on lap {lap}{instead}.")
+    return lines
+
+
 def build_summary(model: RaceModel, result: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     code = result["driver"]
     name = result["driver_name"].split()[-1] if result["driver_name"] else code
@@ -67,12 +77,26 @@ def build_summary(model: RaceModel, result: dict[str, Any]) -> tuple[str, dict[s
         if lost:
             parts.append(f"{_names(lost, names)} {'finish' if len(lost) > 1 else 'finishes'} ahead instead.")
 
+        parts.extend(_reaction_lines(result["reactions"], names))
+
         eff = result["effects"]
+        pit, sc = eff["pit_stops"], eff["safety_car"]
+        # A stop under a safety car costs its pit loss, and the queue then gives most of it back: say it once, net.
+        sc_stop = any(
+            r["sim_pit"] == "in" and r["real_pit"] != "in" and r["status"] in NEUTRAL_STATUSES for r in result["laps"]
+        )
+        if sc_stop and pit > 0 > sc:
+            net = pit + sc
+            pit, sc = (net, 0.0) if net > 0 else (0.0, net)
         why = []
         if abs(eff["tyres"]) >= 0.5:
             why.append(f"the tyres {'gain' if eff['tyres'] < 0 else 'cost'} {abs(eff['tyres']):.1f} s")
-        if abs(eff["pit_stops"]) >= 0.5:
-            why.append(f"the stops {'cost' if eff['pit_stops'] > 0 else 'save'} {abs(eff['pit_stops']):.1f} s")
+        if sc_stop and pit < 0.5:
+            why.append("stopping under the safety car costs next to nothing")
+        elif sc_stop and pit != eff["pit_stops"]:
+            why.append(f"the stops cost {pit:.1f} s, less than usual since one is under the safety car")
+        elif abs(pit) >= 0.5:
+            why.append(f"the stops {'cost' if pit > 0 else 'save'} {abs(pit):.1f} s")
         if why:
             parts.append("Over the race, " + " and ".join(why) + ".")
 
@@ -93,10 +117,9 @@ def build_summary(model: RaceModel, result: dict[str, Any]) -> tuple[str, dict[s
         if result["defended"]:
             kept = list(dict.fromkeys(d["driver"] for d in result["defended"]))
             parts.append(f"{_names(kept, names)} can't find a way past {name}.")
-        if abs(eff["safety_car"]) >= 0.5:
+        if abs(sc) >= 0.5:
             parts.append(
-                f"The safety car {'takes back' if eff['safety_car'] > 0 else 'gives back'} "
-                f"{abs(eff['safety_car']):.1f} s as the field closes up."
+                f"The safety car {'takes back' if sc > 0 else 'gives back'} {abs(sc):.1f} s as the field closes up."
             )
         summary = " ".join(parts)
 
@@ -144,10 +167,17 @@ def _confidence(model: RaceModel, result: dict[str, Any]) -> dict[str, Any]:
             "Conditions changed during this race: the gap between slicks, intermediates and full wets on each lap comes from "
             "the cars that ran each, so it's only as good as how many did."
         )
-    if not result["unchanged"]:
+    if not result["unchanged"] and result["rivals_react"]:
         notes.append(
-            "Everyone else keeps their real strategy. They race the cars around them with the same overtaking and "
-            "dirty-air rules, but they don't change their strategy in response."
+            f"Up to 5 cars near {result['driver_name']} can move a stop to answer a new one, stopping under the same "
+            "safety car or covering an undercut, when that wins back a place the change took from them. Everyone else "
+            "keeps their real strategy, and every car races the cars around it with the same overtaking and dirty-air "
+            "rules."
+        )
+    elif not result["unchanged"]:
+        notes.append(
+            "Rivals reacting is off, so everyone else keeps their real strategy. They race the cars around them with "
+            "the same overtaking and dirty-air rules, but they don't change their strategy in response."
         )
     if result["held"] or result["defended"]:
         notes.append("Traffic is modelled simply: a pass needs a clear pace advantage, set per track.")

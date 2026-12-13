@@ -124,7 +124,7 @@ async def simulate_race(
         ) from None
     stints = [Stint(s.compound.upper(), s.start_lap, s.end_lap) for s in body.stints]
     try:
-        result = simulate(model, body.driver, stints)
+        result = simulate(model, body.driver, stints, rivals_react=body.rivals_react)
     except StrategyError as e:
         raise DomainError(ErrorCode.INVALID_STRATEGY, str(e)) from None
     return SimulateOut.model_validate(result)

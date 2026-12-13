@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from app.services.simulator import RaceModel, Stint, StrategyError, build_model, real_stints, simulate
-from app.services.simulator.engine import real_pass
+from app.services.simulator.engine import MAX_REACTIONS, _race_context, _reaction_options, real_pass
 from app.services.simulator.fit import dirty_air_share, estimate_missing_compounds, gaps_ahead, offered_dry_compounds
 from app.tests.synthetic import (
     MIXED_TRUE,
@@ -161,6 +161,10 @@ def _queue_order_kept(model: RaceModel, res: dict[str, Any]) -> None:
     sc_laps = sorted({lap.lap for d in model.race.drivers for lap in d.laps if lap.status == "sc"})
     pits = {d.code: {lap.lap for lap in d.laps if lap.pit_in or lap.pit_out} for d in model.race.drivers}
     pits[code] = {r["lap"] for r in res["laps"] if r["sim_pit"]}
+    for r in res["reactions"]:  # a rival that answers a stop pits on its new laps, not its old ones
+        if r["from_lap"] is not None:
+            pits[r["driver"]] -= {r["from_lap"], r["from_lap"] + 1}
+        pits[r["driver"]] |= {r["lap"], r["lap"] + 1}
     pos = {c: v["sim"] for c, v in res["positions"].items()}
     for n in sc_laps:
         cars = [c for c in pos if pos[c][n - 1] and pos[c][n - 2] and n not in pits[c]]
@@ -284,3 +288,109 @@ def test_cars_that_stop_together_under_a_safety_car_keep_their_gap(late_sc):
     for n in (53, 54):
         assert rows[n]["sim_lap_time"] == pytest.approx(real["BEC"][n] - real["BEC"][n - 1], abs=1e-3)
     assert res["positions"]["ARL"]["sim"][53] < res["positions"]["BEC"]["sim"][53]
+
+
+@pytest.fixture(scope="module")
+def late_sc_nobody_stops():
+    return build_model(make_late_safety_car_race(bec_stops=False))
+
+
+BEC_STOPS = [Stint("MEDIUM", 1, 14), Stint("HARD", 15, 53), Stint("SOFT", 54, 58)]
+
+
+def test_a_leader_answers_a_safety_car_stop_that_takes_the_lead(late_sc_nobody_stops):
+    # Nobody stops under the safety car in this race, and ARL wins. BEC stopping for softs takes the lead off ARL, so
+    # ARL answers with a stop of its own on the same lap and keeps it.
+    m = late_sc_nobody_stops
+    assert m.race.driver("ARL").finish_position == 1
+    alone = simulate(m, "BEC", BEC_STOPS, rivals_react=False)
+    assert alone["reactions"] == []
+    assert alone["final"]["sim_position"] == 1
+
+    res = simulate(m, "BEC", BEC_STOPS)
+    assert [(r["driver"], r["lap"], r["from_lap"], r["reason"]) for r in res["reactions"]] == [
+        ("ARL", 53, None, "safety_car")
+    ]
+    assert res["reactions"][0]["positions_gained"] == 1
+    assert [c["code"] for c in res["classification"][:2]] == ["ARL", "BEC"]
+    assert "Arlington answers by stopping under the safety car too, on lap 53." in res["summary"]
+    assert "can move a stop" in " ".join(res["confidence"]["notes"])
+    _queue_order_kept(m, res)
+
+
+def test_a_rival_that_already_stops_there_doesnt_react(late_sc):
+    # The shape of Abu Dhabi 2021: BEC really stopped under the safety car, so when ARL stops with it, BEC has
+    # nothing to answer with and ARL wins.
+    res = simulate(late_sc, "ARL", BEC_STOPS)
+    assert res["reactions"] == []
+    assert res["final"]["sim_position"] == 1
+
+
+def test_nobody_reacts_when_nothing_changes(model, late_sc_nobody_stops):
+    for m in (model, late_sc_nobody_stops):
+        for d in m.race.drivers:
+            if d.laps_completed < 2:
+                continue
+            stints = [Stint(s["compound"], s["start_lap"], s["end_lap"]) for s in real_stints(d)]
+            res = simulate(m, d.code, stints)
+            assert res["unchanged"]
+            assert res["reactions"] == []
+
+
+def test_reactions_stay_within_the_limit_and_win_back_places(model):
+    for d in model.race.drivers:
+        rs = real_stints(d)
+        if len(rs) < 2:
+            continue
+        for k in (2, 5, 8):
+            end = rs[0]["end_lap"] - k
+            stints = [Stint(rs[0]["compound"], 1, end), Stint(rs[1]["compound"], end + 1, rs[1]["end_lap"])]
+            stints += [Stint(r["compound"], r["start_lap"], r["end_lap"]) for r in rs[2:]]
+            try:
+                res = simulate(model, d.code, stints)
+            except StrategyError:
+                continue
+            assert len(res["reactions"]) <= MAX_REACTIONS
+            assert all(r["positions_gained"] >= 0 and r["driver"] != d.code for r in res["reactions"])
+
+
+def test_rivals_react_can_be_turned_off(late_sc_nobody_stops):
+    on = simulate(late_sc_nobody_stops, "BEC", BEC_STOPS)
+    off = simulate(late_sc_nobody_stops, "BEC", BEC_STOPS, rivals_react=False)
+    assert on["rivals_react"] and not off["rivals_react"]
+    assert off["reactions"] == []
+    assert "Rivals reacting is off" in " ".join(off["confidence"]["notes"])
+
+
+def test_reaction_options(model, late_sc_nobody_stops):
+    # Covering on a green lap: CAS (soft to 16, medium to 33, soft) brings its stop on lap 33 forward to lap 27.
+    ctx = _race_context(model)
+    (cover, was), *rest = _reaction_options(ctx, "CAS", 26, under_sc=False)
+    assert rest == []
+    assert was == 33
+    assert cover == [Stint("SOFT", 1, 16), Stint("MEDIUM", 17, 27), Stint("SOFT", 28, 52)]
+    # No answer when it already stops next to that lap, or has no stop left to bring forward on a green lap.
+    assert _reaction_options(ctx, "CAS", 17, under_sc=False) == []
+    assert _reaction_options(ctx, "CAS", 40, under_sc=False) == []
+    # Under a safety car with no stop left, ARL can add one, onto any dry compound.
+    late = _race_context(late_sc_nobody_stops)
+    options = _reaction_options(late, "ARL", 53, under_sc=True)
+    assert all(was is None for _, was in options)
+    assert {o[-1].compound for o, _ in options} == set(late_sc_nobody_stops.params.deg_per_lap)
+    assert all(o[:2] == [Stint("MEDIUM", 1, 14), Stint("HARD", 15, 53)] and o[2].start_lap == 54 for o, _ in options)
+
+
+def test_a_stop_under_the_safety_car_is_described_once(late_sc):
+    res = simulate(late_sc, "ARL", BEC_STOPS)
+    assert "stopping under the safety car costs next to nothing" in res["summary"]
+    assert "gives back" not in res["summary"] and "the stops" not in res["summary"]
+
+
+def test_reacting_rivals_are_quick(model):
+    import time
+
+    stints = [Stint("SOFT", 1, 12), Stint("HARD", 13, 52)]
+    t = time.perf_counter()
+    for _ in range(5):
+        simulate(model, "ARL", stints)
+    assert (time.perf_counter() - t) / 5 < 0.25

@@ -260,11 +260,12 @@ LATE_SC_LAPS = 58
 LATE_SC = {53, 54, 55, 56, 57}  # the safety car comes out on lap 53; the race restarts for the last lap
 
 
-def make_late_safety_car_race(seed: int = 11) -> RaceData:
+def make_late_safety_car_race(seed: int = 11, bec_stops: bool = True) -> RaceData:
     """A late safety car and a one-lap shoot-out: the shape of a title decider.
 
     ARL leads on old hards by about 10 seconds. BEC pits under the safety car for new softs, the queue closes up
-    behind ARL, and BEC passes ARL on the last lap. Nobody else stops under the safety car.
+    behind ARL, and BEC passes ARL on the last lap. Nobody else stops under the safety car. With bec_stops False,
+    BEC stays out too and nobody stops under the safety car.
     """
     rng = np.random.default_rng(seed)
     tp = TRUE_PARAMS
@@ -275,8 +276,10 @@ def make_late_safety_car_race(seed: int = 11) -> RaceData:
     for i in range(n):
         if i == 0:
             plans.append([("MEDIUM", 14), ("HARD", LATE_SC_LAPS)])
-        elif i == 1:
+        elif i == 1 and bec_stops:
             plans.append([("MEDIUM", 14), ("HARD", 53), ("SOFT", LATE_SC_LAPS)])
+        elif i == 1:
+            plans.append([("MEDIUM", 14), ("HARD", LATE_SC_LAPS)])
         else:
             plans.append([("MEDIUM", 15 + i), ("HARD", LATE_SC_LAPS)])
 

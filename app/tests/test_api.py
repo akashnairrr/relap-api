@@ -61,9 +61,18 @@ async def test_simulate_unchanged_matches_reality(client: AsyncClient):
     stints = [{k: s[k] for k in ("compound", "start_lap", "end_lap")} for s in driver["real_stints"]]
     r = await client.post("/api/races/2021/1/simulate", json={"driver": driver["code"], "stints": stints})
     assert r.status_code == 200
-    final = r.json()["final"]
+    body = r.json()
+    final = body["final"]
     assert final["sim_position"] == final["real_position"]
     assert abs(final["time_delta"]) < 1e-6
+    assert body["rivals_react"] is True
+    assert body["reactions"] == []
+
+    r = await client.post(
+        "/api/races/2021/1/simulate", json={"driver": driver["code"], "stints": stints, "rivals_react": False}
+    )
+    assert r.status_code == 200
+    assert r.json()["rivals_react"] is False
 
 
 async def test_errors_use_one_body_shape(client: AsyncClient):

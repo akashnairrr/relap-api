@@ -90,6 +90,8 @@ class StintIn(BaseModel):
 class SimulateIn(BaseModel):
     driver: str
     stints: list[StintIn] = Field(min_length=1, max_length=6)
+    # Up to 5 rivals near the driver may move a stop to answer a new one, when it gains them a place.
+    rivals_react: bool = True
 
 
 class HealthOut(BaseModel):
@@ -119,6 +121,17 @@ class HeldOut(BaseModel):
     lap: int
     driver: str
     loss: float
+
+
+class ReactionOut(BaseModel):
+    """A rival that moves a stop to answer the edited driver's new one."""
+
+    driver: str
+    lap: int  # the rival's new in-lap
+    from_lap: int | None  # the in-lap of the real stop it moved; None for an extra stop
+    compound: str  # the tyre it fits
+    reason: Literal["safety_car", "cover"]
+    positions_gained: int
 
 
 class PassOut(BaseModel):
@@ -176,6 +189,8 @@ class SimulateOut(BaseModel):
     real_stints: list[StintOut]
     sim_stints: list[StintOut]
     unchanged: bool
+    rivals_react: bool
+    reactions: list[ReactionOut]
     final: FinalOut
     effects: EffectsOut
     held: list[HeldOut]
