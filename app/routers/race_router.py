@@ -6,6 +6,7 @@ from app.actions import race_actions
 from app.errors import ERRORS
 from app.lib.db import SessionDep
 from app.lib.dependencies import ModelCacheDep
+from app.lib.limits import SimulateRateLimit, SimulationGateDep
 from app.models.race_crud_models import RaceDetailOut, RaceListOut, SimulateIn, SimulateOut
 
 router = APIRouter(prefix="/api/races", tags=["races"], responses=ERRORS)
@@ -21,8 +22,8 @@ async def race(session: SessionDep, cache: ModelCacheDep, season: int, rnd: int)
     return await race_actions.get_race(session, cache, season, rnd)
 
 
-@router.post("/{season}/{rnd}/simulate")
+@router.post("/{season}/{rnd}/simulate", dependencies=[SimulateRateLimit])
 async def run_simulation(
-    session: SessionDep, cache: ModelCacheDep, season: int, rnd: int, body: SimulateIn
+    session: SessionDep, cache: ModelCacheDep, gate: SimulationGateDep, season: int, rnd: int, body: SimulateIn
 ) -> SimulateOut:
-    return await race_actions.simulate_race(session, cache, season, rnd, body)
+    return await race_actions.simulate_race(session, cache, gate, season, rnd, body)

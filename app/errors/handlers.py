@@ -13,7 +13,11 @@ def _body(request: Request, code: ErrorCode, detail: str, params: dict[str, obje
     body = ErrorBody(
         detail=detail, code=code, params=params or {}, request_id=getattr(request.state, "request_id", None)
     )
-    return JSONResponse(status_code=STATUS[code], content=body.model_dump(mode="json"))
+    response = JSONResponse(status_code=STATUS[code], content=body.model_dump(mode="json"))
+    retry_after = body.params.get("retry_after")
+    if isinstance(retry_after, int):
+        response.headers["Retry-After"] = str(retry_after)
+    return response
 
 
 async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse:

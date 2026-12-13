@@ -1,10 +1,12 @@
 """One function per use case. Routers call these; these call the store and the simulator."""
 
+import asyncio
 import datetime as dt
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import DomainError, ErrorCode
+from app.lib.limits import SimulationGate
 from app.models.race_crud_models import (
     DriverOut,
     ModelNumbersOut,
@@ -108,7 +110,7 @@ async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: i
 
 
 async def simulate_race(
-    session: AsyncSession, cache: ModelCache, season: int, rnd: int, body: SimulateIn
+    session: AsyncSession, cache: ModelCache, gate: SimulationGate, season: int, rnd: int, body: SimulateIn
 ) -> SimulateOut:
     model = await _load(session, cache, season, rnd)
     try:
@@ -124,7 +126,9 @@ async def simulate_race(
         ) from None
     stints = [Stint(s.compound.upper(), s.start_lap, s.end_lap) for s in body.stints]
     try:
-        result = simulate(model, body.driver, stints, rivals_react=body.rivals_react)
+        # The engine is CPU work: run it off the event loop so other requests (and health checks) keep moving
+        async with gate.slot():
+            result = await asyncio.to_thread(simulate, model, body.driver, stints, rivals_react=body.rivals_react)
     except StrategyError as e:
         raise DomainError(ErrorCode.INVALID_STRATEGY, str(e)) from None
     return SimulateOut.model_validate(result)

@@ -82,13 +82,13 @@ class RaceDetailOut(BaseModel):
 
 
 class StintIn(BaseModel):
-    compound: str
-    start_lap: int = Field(ge=1)
-    end_lap: int = Field(ge=1)
+    compound: str = Field(min_length=1, max_length=16)
+    start_lap: int = Field(ge=1, le=200)
+    end_lap: int = Field(ge=1, le=200)
 
 
 class SimulateIn(BaseModel):
-    driver: str
+    driver: str = Field(min_length=1, max_length=8)
     stints: list[StintIn] = Field(min_length=1, max_length=6)
     # Up to 5 rivals near the driver may move a stop to answer a new one, when it gains them a place.
     rivals_react: bool = True
