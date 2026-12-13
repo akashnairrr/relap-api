@@ -5,7 +5,8 @@ from typing import Any
 import pytest
 
 from app.services.simulator import RaceModel, Stint, StrategyError, build_model, real_stints, simulate
-from app.services.simulator.fit import estimate_missing_compounds, offered_dry_compounds
+from app.services.simulator.engine import real_pass
+from app.services.simulator.fit import dirty_air_share, estimate_missing_compounds, gaps_ahead, offered_dry_compounds
 from app.tests.synthetic import (
     MIXED_TRUE,
     TRUE_PARAMS,
@@ -212,3 +213,63 @@ def test_rivals_moved_down_by_the_queue_keep_the_loss(late_sc):
     others = sorted((c for c in sim_class if c != "ARL"), key=lambda c: sim_class[c])
     assert others == sorted(others, key=lambda c: real_class[c])
     assert real["BEC"][58] < real["ARL"][58]
+
+
+def test_a_rival_without_the_pace_stays_behind(model):
+    # CAS stays out 12 laps longer: rivals that come up behind on fresher tyres need the track's overtaking threshold
+    # to get past, and the ones without it stay behind.
+    res = simulate(model, "CAS", [Stint("SOFT", 1, 28), Stint("MEDIUM", 29, 52)])
+    assert res["defended"]
+    pos = res["positions"]
+    for d in res["defended"]:
+        n = d["lap"]
+        assert pos[d["driver"]]["sim"][n - 1] > pos["CAS"]["sim"][n - 1]
+        assert d["loss"] > 0
+
+
+def test_a_pass_from_the_real_race_needs_the_same_pace(model):
+    # CAS passes IVE on lap 41 in the real race. With IVE on fresher hards from lap 26, CAS no longer has the pace.
+    real = {d.code: {lap.lap: lap.time for lap in d.laps} for d in model.race.drivers}
+    assert real_pass(real, "CAS", "IVE", 41)
+    res = simulate(model, "IVE", [Stint("SOFT", 1, 25), Stint("HARD", 26, 52)])
+    assert {"lap": 41, "driver": "CAS"} in [{"lap": d["lap"], "driver": d["driver"]} for d in res["defended"]]
+    assert res["positions"]["CAS"]["sim"][40] > res["positions"]["IVE"]["sim"][40]
+
+
+def test_dirty_air_share():
+    assert dirty_air_share(None) == 0.0
+    assert dirty_air_share(0.4) == 1.0
+    assert dirty_air_share(1.75) == pytest.approx(0.5)
+    assert dirty_air_share(3.0) == 0.0
+
+
+def test_gaps_ahead():
+    gaps = gaps_ahead({"A": {1: 100.0}, "B": {1: 100.6}, "C": {1: 103.0}, "D": {}}, 1)
+    assert gaps == pytest.approx({"B": 0.6, "C": 2.4})
+
+
+@pytest.fixture(scope="module")
+def dirty():
+    return build_model(make_test_race(dirty_air=0.3))
+
+
+def test_fit_measures_dirty_air(model, dirty):
+    assert abs(dirty.params.dirty_air - 0.3) < 0.08
+    assert model.params.dirty_air < 0.1
+    assert abs(dirty.params.fuel_per_lap - TRUE_PARAMS["fuel_per_lap"]) < 0.02
+
+
+def test_unchanged_run_is_the_real_race_with_dirty_air(dirty):
+    b = dirty.quality["baseline"]
+    assert b["max_time_error"] == 0.0
+    assert b["position_mismatches"] == 0
+
+
+def test_dirty_air_costs_a_car_stuck_behind(dirty):
+    # The same plan with and without dirty air: being held behind other cars costs more with it.
+    stints = [Stint("SOFT", 1, 28), Stint("MEDIUM", 29, 52)]
+    with_air = simulate(dirty, "CAS", stints)
+    clean = copy.deepcopy(dirty)
+    clean.params.dirty_air = 0.0
+    without = simulate(clean, "CAS", stints)
+    assert with_air["effects"]["traffic"] != without["effects"]["traffic"]

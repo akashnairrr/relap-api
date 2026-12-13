@@ -90,6 +90,9 @@ def build_summary(model: RaceModel, result: dict[str, Any]) -> tuple[str, dict[s
         if result["passes"]:
             passed = list(dict.fromkeys(p["driver"] for p in result["passes"]))
             parts.append(f"{name} passes {_names(passed, names)} on track.")
+        if result["defended"]:
+            kept = list(dict.fromkeys(d["driver"] for d in result["defended"]))
+            parts.append(f"{_names(kept, names)} can't find a way past {name}.")
         if abs(eff["safety_car"]) >= 0.5:
             parts.append(
                 f"The safety car {'takes back' if eff['safety_car'] > 0 else 'gives back'} "
@@ -143,10 +146,10 @@ def _confidence(model: RaceModel, result: dict[str, Any]) -> dict[str, Any]:
         )
     if not result["unchanged"]:
         notes.append(
-            "Everyone else keeps their real strategy and lap times. They only move when a safety-car queue moves "
-            "them, and they don't change their strategy in response."
+            "Everyone else keeps their real strategy. They race the cars around them with the same overtaking and "
+            "dirty-air rules, but they don't change their strategy in response."
         )
-    if result["held"]:
+    if result["held"] or result["defended"]:
         notes.append("Traffic is modelled simply: a pass needs a clear pace advantage, set per track.")
     if q.get("pit_loss_default"):
         level -= 1

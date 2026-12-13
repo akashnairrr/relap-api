@@ -10,9 +10,13 @@ so with no change the result is exactly the real race, and real-world effects
 the model doesn't know about (lap 1, traffic, mistakes) stay in. Where a real
 pit lap becomes a normal lap, the model's clean lap time is used instead.
 
-On top of that the engine applies traffic for the edited driver: a pass the
+Every car then races the cars ahead of it on the road, nearest first. A pass the
 real race didn't have needs a pace advantage above the track's overtaking
-threshold, and nobody passes under a VSC.
+threshold; a pass the real race had needs at least the pace advantage it had
+then; a car that can't pass sits min_follow_gap behind, and keeps that loss.
+Nobody makes a new pass under a VSC. A car that starts a lap closer behind
+another than it really did pays the dirty-air cost for the difference, and one
+now in clean air gains it back. Cars in or out of the pits don't hold anyone up.
 
 Under a safety car (or a red flag) the whole field queues, so nobody passes
 anyone except through the pits. The queue's slots, each car's end-of-lap time,
@@ -35,7 +39,7 @@ from typing import Any
 
 import numpy as np
 
-from .fit import lap_times
+from .fit import dirty_air_share, gaps_ahead, lap_times
 from .model import (
     NEUTRAL_STATUSES,
     RED,
@@ -217,6 +221,16 @@ def _neighbours(
 
 # Laps where the field queues behind the safety car or stops for a red flag: nobody passes.
 QUEUE_STATUSES = {SC, RED}
+# Times closer than this are the same time (rounding in sums of lap times).
+TOLERANCE = 1e-6
+
+
+def real_pass(real_times: dict[str, dict[int, float]], c: str, a: str, lap: int) -> bool:
+    """Did c pass a on this lap in the real race (behind at the end of the lap before, ahead at the end of this one)?"""
+    rc, ra = real_times[c], real_times[a]
+    if not (lap in rc and lap in ra and lap - 1 in rc and lap - 1 in ra):
+        return False
+    return rc[lap] < ra[lap] and ra[lap - 1] < rc[lap - 1]
 
 
 def race_status(race: RaceData) -> dict[int, str]:
@@ -249,7 +263,7 @@ def requeue(
         for c, t in sim_times.items()
         if lap in t and lap - 1 in t and lap in real_times[c] and not (edited_pits if c == code else lap in pit_laps[c])
     ]
-    moved = [c for c in queue if sim_times[c][lap - 1] != real_times[c][lap - 1]]
+    moved = [c for c in queue if abs(sim_times[c][lap - 1] - real_times[c][lap - 1]) > TOLERANCE]
     if code in queue and code not in moved and lap in pit_laps[code]:
         moved.append(code)  # the real lap was a pit lap, so its time is no queue slot
     if not moved:
@@ -271,7 +285,7 @@ def requeue(
         else:
             extra = (slots[at - 1] + slots[at]) / 2
         slots.insert(at, extra)
-    return {c: s for c, s in zip(order, slots, strict=True) if s != sim_times[c][lap]}
+    return {c: s for c, s in zip(order, slots, strict=True) if abs(s - sim_times[c][lap]) > TOLERANCE}
 
 
 def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]:
@@ -293,7 +307,8 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
     real_times = {d.code: {lap.lap: lap.time for lap in d.laps} for d in race.drivers}
     pit_laps = {d.code: {lap.lap for lap in d.laps if lap.pit_in or lap.pit_out} for d in race.drivers}
     real_t = real_times[code]
-    # Rivals replay their real lap times; offset is how far a safety-car queue has moved them from their real time.
+    # Rivals replay their real lap times; offset is how far the changed race (traffic, dirty air, a safety-car queue)
+    # has moved them from their real time.
     rivals = [c for c in real_times if c != code]
     offset = dict.fromkeys(rivals, 0.0)
     sim_times: dict[str, dict[int, float]] = {c: {} for c in real_times}
@@ -304,13 +319,18 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
     effect = {"tyres": 0.0, "pit_stops": 0.0, "traffic": 0.0, "safety_car": 0.0}
     held: dict[int, dict[str, Any]] = {}
     passes: list[dict[str, Any]] = []
+    defended: list[dict[str, Any]] = []
     lap_rows: list[dict[str, Any]] = []
+    lap_status = {d.code: {lap.lap: lap.status for lap in d.laps} for d in race.drivers}
+
+    def pits(c: str, n: int) -> bool:
+        return n in pin_n or n in pout_n if c == code else n in pit_laps[c]
 
     for n in range(1, last_lap + 1):
-        for c in rivals:
-            if n in real_times[c]:
-                sim_times[c][n] = real_times[c][n] + offset[c]
+        # Each car's end-of-lap time before traffic: rivals replay their real lap, the edited driver gets the model's.
+        end = {c: real_times[c][n] + offset[c] for c in rivals if n in real_times[c]}
         queue_lap = n > 1 and status.get(n) in QUEUE_STATUSES
+        row: dict[str, Any] | None = None
         if n <= n_laps:
             lap = laps[n]
             neutral = lap.status in NEUTRAL_STATUSES
@@ -343,58 +363,79 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
                 pit_part = pit_new - pit_real
             effect["tyres"] += (cand - lt_real[n]) - pit_part
             effect["pit_stops"] += pit_part
+            end[code] = sim_t[n - 1] + cand
+            row = {
+                "lap": n,
+                "status": lap.status,
+                "real_lap_time": lt_real[n],
+                "real_compound": lap.compound,
+                "real_tyre_age": lap.tyre_age,
+                "sim_compound": comp_n[n],
+                "sim_tyre_age": age_n[n],
+                "real_pit": "in" if lap.pit_in else ("out" if lap.pit_out else None),
+                "sim_pit": "in" if n_in else ("out" if n_out else None),
+            }
 
-            t_cand = sim_t[n - 1] + cand
-            t_new = t_cand
-            # Under a safety car the queue is settled for the whole field below; here only VSC and green laps.
-            if n > 1 and not (n_in or n_out) and not queue_lap:
-                order = sorted((t[n - 1], c) for c, t in sim_times.items() if n - 1 in t and c != code)
-                ahead = [c for t, c in order if t < sim_t[n - 1]]
-                a = ahead[-1] if ahead else None
-                if a is not None and n in sim_times[a] and n not in pit_laps[a]:
-                    t_a = sim_times[a][n]
-                    lap_a = t_a - sim_times[a][n - 1]
-                    new_pass = t_cand < t_a and not real_t[n] < real_times[a][n]
-                    if neutral:
-                        if new_pass:
-                            t_new = t_a + p.min_follow_gap
-                            effect["safety_car"] += t_new - t_cand
-                    elif new_pass:
-                        advantage = lap_a - cand
-                        if advantage >= p.overtake_threshold:
-                            passes.append({"lap": n, "driver": a})
-                        else:
-                            t_new = t_a + p.min_follow_gap
-                            held[n] = {"driver": a, "loss": t_new - t_cand}
-                            effect["traffic"] += t_new - t_cand
-            sim_t[n] = t_new
-            sim_times[code][n] = t_new
-            lap_rows.append(
-                {
-                    "lap": n,
-                    "status": lap.status,
-                    "real_lap_time": lt_real[n],
-                    "sim_lap_time": t_new - sim_t[n - 1],
-                    "real_compound": lap.compound,
-                    "real_tyre_age": lap.tyre_age,
-                    "sim_compound": comp_n[n],
-                    "sim_tyre_age": age_n[n],
-                    "real_pit": "in" if lap.pit_in else ("out" if lap.pit_out else None),
-                    "sim_pit": "in" if n_in else ("out" if n_out else None),
-                    "held_by": held.get(n, {}).get("driver"),
-                }
-            )
+        # Green and VSC laps: every car races the cars ahead of it (under a safety car the queue is settled below).
+        if n > 1 and not queue_lap:
+            order = [c for _, c in sorted((sim_times[c][n - 1], c) for c in end if n - 1 in sim_times[c])]
+            sim_gap = gaps_ahead(sim_times, n - 1)
+            real_gap = gaps_ahead(real_times, n - 1)
+            done: list[str] = []
+            for c in order:
+                t = end[c]
+                neutral_c = lap_status[c].get(n) in NEUTRAL_STATUSES
+                if not pits(c, n):
+                    if not neutral_c:
+                        # Dirty air: a car that sits closer behind another than it really did loses pace, and gains it back
+                        # where it now runs in clean air.
+                        loss = p.dirty_air * (dirty_air_share(sim_gap.get(c)) - dirty_air_share(real_gap.get(c)))
+                        t += loss
+                        if c == code:
+                            effect["traffic"] += loss
+                    for a in reversed(done):  # nearest car ahead first
+                        t_a = end[a]
+                        if t >= t_a or pits(a, n):
+                            continue
+                        adv = (t_a - sim_times[a][n - 1]) - (t - sim_times[c][n - 1])
+                        # A pass from the real race still happens if the pace for it is still there; a new one needs
+                        # the track's overtaking threshold, and nobody makes a new pass under a VSC.
+                        if real_pass(real_times, c, a, n):
+                            real_adv = (real_times[a][n] - real_times[a][n - 1]) - (
+                                real_times[c][n] - real_times[c][n - 1]
+                            )
+                            if adv >= real_adv - TOLERANCE:
+                                continue
+                        elif not neutral_c and adv >= p.overtake_threshold:
+                            if c == code:
+                                passes.append({"lap": n, "driver": a})
+                            continue
+                        new_t = t_a + p.min_follow_gap
+                        if c == code:
+                            effect["safety_car" if neutral_c else "traffic"] += new_t - t
+                            if not neutral_c:
+                                held[n] = {"driver": a, "loss": new_t - t}
+                        elif a == code and not neutral_c:
+                            defended.append({"lap": n, "driver": c, "loss": new_t - t})
+                        t = new_t
+                end[c] = t
+                done.append(c)
+
+        for c, t in end.items():
+            sim_times[c][n] = t
         if queue_lap:
-            pitting = n in pin_n or n in pout_n
-            moved = requeue(n, code, real_times, sim_times, pit_laps, pitting, p.sc_queue_gap)
+            moved = requeue(n, code, real_times, sim_times, pit_laps, pits(code, n), p.sc_queue_gap)
             for c, t in moved.items():
                 if c == code:
-                    effect["safety_car"] += t - sim_t[n]
-                    sim_t[n] = t
-                    lap_rows[-1]["sim_lap_time"] = t - sim_t[n - 1]
-                else:
-                    offset[c] = t - real_times[c][n]
+                    effect["safety_car"] += t - sim_times[c][n]
                 sim_times[c][n] = t
+        for c in rivals:
+            if n in sim_times[c]:
+                offset[c] = sim_times[c][n] - real_times[c][n]
+        if row is not None:
+            sim_t[n] = sim_times[code][n]
+            held_by = held.get(n, {}).get("driver")
+            lap_rows.append({**row, "sim_lap_time": sim_t[n] - sim_t[n - 1], "held_by": held_by})
 
     real_pos = positions_by_lap(real_times)
     sim_pos = positions_by_lap(sim_times)
@@ -451,6 +492,7 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
         "effects": {k: round(float(v), 2) for k, v in effect.items()},
         "held": [{"lap": k, **v, "loss": round(float(v["loss"]), 2)} for k, v in sorted(held.items())],
         "passes": passes,
+        "defended": [{**d, "loss": round(float(d["loss"]), 2)} for d in defended],
         "laps": lap_rows,
         "positions": {
             c: {

@@ -114,6 +114,8 @@ class EffectsOut(BaseModel):
 
 
 class HeldOut(BaseModel):
+    """A car stuck behind another: in held, the car ahead of the edited driver; in defended, a rival stuck behind them."""
+
     lap: int
     driver: str
     loss: float
@@ -178,6 +180,7 @@ class SimulateOut(BaseModel):
     effects: EffectsOut
     held: list[HeldOut]
     passes: list[PassOut]
+    defended: list[HeldOut]
     laps: list[LapRowOut]
     positions: dict[str, PositionsOut]
     classification: list[ClassificationRowOut]

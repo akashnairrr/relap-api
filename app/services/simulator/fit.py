@@ -1,6 +1,6 @@
 """Fit the lap-time model for one race.
 
-lap_time(d, l) = base(d) + fuel * l + offset(compound) + deg(compound) * tyre_age
+lap_time(d, l) = base(d) + fuel * l + offset(compound) + deg(compound) * tyre_age + dirty_air * following(d, l)
 
 Fitted by bounded least squares on clean green-flag laps (no lap 1, no pit
 laps, no SC/VSC laps or the lap after them, FastF1 accuracy flag set), with
@@ -11,7 +11,10 @@ When wet-weather tyres were run, the track changes too fast for one fuel term,
 so each lap gets its own level per kind of tyre (slicks, intermediates, full
 wets), measured from the cars that ran it:
 
-lap_time(d, l) = base(d) + level(l, kind) + offset(compound) + deg(compound) * tyre_age
+lap_time(d, l) = base(d) + level(l, kind) + offset(compound) + deg(compound) * tyre_age + dirty_air * following(d, l)
+
+following(d, l) is 1 for a lap started within 1 s of the car ahead, fading to 0 by
+2.5 s (dirty_air_share). The model's own lap times (lap_time) are clean-air laps.
 
 A compound nobody ran gets its offset and wear estimated from the compounds
 either side of it, so every compound of the race can be picked.
@@ -40,7 +43,8 @@ from .model import (
 
 FloatArray = npt.NDArray[np.float64]
 # One clean lap: driver code, lap number, compound, tyre age, lap time
-CleanRow = tuple[str, int, str, int, float]
+# driver, lap, compound, tyre age, lap time, share of the dirty-air cost (see dirty_air_share)
+CleanRow = tuple[str, int, str, int, float, float]
 # Column index of each (lap, tyre kind) level, in races where wet-weather tyres were run
 Levels = dict[tuple[int, str], int]
 
@@ -66,6 +70,13 @@ OVERTAKE_THRESHOLDS = {
 }
 DEFAULT_OVERTAKE_THRESHOLD = 0.8
 
+# Dirty air: a car this close behind another at the start of a lap pays the full cost; by CLEAN_AIR_GAP it pays none.
+DIRTY_AIR_GAP = 1.0
+CLEAN_AIR_GAP = 2.5
+DEFAULT_DIRTY_AIR = 0.2  # seconds per lap, when the race has too few laps either side to measure it
+MAX_DIRTY_AIR = 0.5
+MIN_DIRTY_AIR_LAPS = 20
+
 
 def overtake_threshold_for(event_name: str, circuit: str) -> float:
     key = f"{event_name} {circuit}".lower()
@@ -85,6 +96,21 @@ def lap_times(driver: DriverData) -> dict[int, float]:
     return out
 
 
+def gaps_ahead(times: dict[str, dict[int, float]], lap: int) -> dict[str, float]:
+    """Each car's gap to the car directly ahead on the road at the end of a lap (the leader has none)."""
+    cars = sorted((t[lap], c) for c, t in times.items() if lap in t)
+    return {c: t - cars[i - 1][0] for i, (t, c) in enumerate(cars) if i > 0}
+
+
+def dirty_air_share(gap: float | None) -> float:
+    """How much of the dirty-air cost a car pays at this gap to the car ahead: 1 close behind, 0 in clean air."""
+    if gap is None or gap >= CLEAN_AIR_GAP:
+        return 0.0
+    if gap <= DIRTY_AIR_GAP:
+        return 1.0
+    return (CLEAN_AIR_GAP - gap) / (CLEAN_AIR_GAP - DIRTY_AIR_GAP)
+
+
 def is_clean(lap: Lap, prev: Lap | None) -> bool:
     """A racing lap worth fitting to: not lap 1, not a pit lap, green or yellow, and not just after a neutralisation."""
     if lap.lap == 1 or lap.pit_in or lap.pit_out:
@@ -96,6 +122,9 @@ def is_clean(lap: Lap, prev: Lap | None) -> bool:
 
 def _clean_rows(race: RaceData) -> list[CleanRow]:
     rows: list[CleanRow] = []
+    times = {d.code: {lap.lap: lap.time for lap in d.laps} for d in race.drivers}
+    last = max((d.laps_completed for d in race.drivers), default=0)
+    gaps = {n: gaps_ahead(times, n) for n in range(1, last + 1)}
     for d in race.drivers:
         lt = lap_times(d)
         laps = d.lap_map()
@@ -106,7 +135,8 @@ def _clean_rows(race: RaceData) -> list[CleanRow]:
             if lap.compound is None or lap.compound in UNKNOWN_COMPOUNDS or lap.tyre_age is None or lap.estimated:
                 continue
             if lt[n] > 0:
-                rows.append((d.code, n, lap.compound, lap.tyre_age, lt[n]))
+                share = dirty_air_share(gaps.get(n - 1, {}).get(d.code))
+                rows.append((d.code, n, lap.compound, lap.tyre_age, lt[n], share))
     if sum(1 for r in rows if is_wet(r[2])) >= 5:
         # Changing conditions: compare a lap with the field on the same kind of tyre that lap.
         groups: dict[tuple[int, str], list[float]] = {}
@@ -135,10 +165,10 @@ def _solve(
         # On a drying track, wear on tyres everyone fitted together looks just like the track changing.
         # A light pull towards no wear picks one answer; where the data can tell them apart, it wins.
         ridge = np.zeros((n_c, X.shape[1]))
-        ridge[np.arange(n_c), X.shape[1] - n_c + np.arange(n_c)] = 1.0
+        ridge[np.arange(n_c), X.shape[1] - 1 - n_c + np.arange(n_c)] = 1.0
         X, y = np.vstack([X, ridge]), np.concatenate([y, np.zeros(n_c)])
-    lo = np.concatenate([lo_head, -off_lim, np.zeros(n_c)])
-    hi = np.concatenate([hi_head, off_lim, np.full(n_c, 1.0)])
+    lo = np.concatenate([lo_head, -off_lim, np.zeros(n_c), [0.0]])
+    hi = np.concatenate([hi_head, off_lim, np.full(n_c, 1.0), [MAX_DIRTY_AIR]])
     sol = lsq_linear(X, y, bounds=(lo, hi), lsmr_tol="auto")
     return np.asarray(sol.x, dtype=np.float64)
 
@@ -149,8 +179,8 @@ def fit_race(race: RaceData) -> FitParams:
         raise ValueError(f"Only {len(rows)} clean laps; not enough to fit this race")
 
     counts: dict[str, int] = {}
-    for _, _, comp, _, _ in rows:
-        counts[comp] = counts.get(comp, 0) + 1
+    for r in rows:
+        counts[r[2]] = counts.get(r[2], 0) + 1
     compounds = [c for c in race.compounds() if counts.get(c, 0) >= 5]
     rows = [r for r in rows if r[2] in compounds]
     levels: Levels | None = None
@@ -169,6 +199,13 @@ def fit_race(race: RaceData) -> FitParams:
     refs = ["MEDIUM" if "MEDIUM" in group else max(group, key=lambda c: counts[c]) for group in kinds.values()]
     off_cols = [c for c in compounds if c not in refs]
     drivers = sorted({r[0] for r in rows})
+    # Dirty air is fitted with everything else, so pace lost following another car doesn't end up in a driver's base or
+    # the fuel term. Where too few laps were run close behind and in clean air to tell, a typical value is used.
+    close = sum(1 for r in rows if r[5] == 1.0)
+    clear = sum(1 for r in rows if r[5] == 0.0)
+    measure_dirty_air = close >= MIN_DIRTY_AIR_LAPS and clear >= MIN_DIRTY_AIR_LAPS
+    if not measure_dirty_air:
+        rows = [(*r[:5], 0.0) for r in rows]
 
     keep = np.ones(len(rows), dtype=bool)
     rounds = 0
@@ -195,6 +232,7 @@ def fit_race(race: RaceData) -> FitParams:
     for i, c in enumerate(off_cols):
         offset[c] = float(beta[n_d + n_mid + i])
     deg = {c: float(beta[n_d + n_mid + len(off_cols) + i]) for i, c in enumerate(compounds)}
+    dirty_air = float(beta[-1]) if measure_dirty_air else DEFAULT_DIRTY_AIR
     resid_kept = resid[keep]
     level_by_lap: dict[str, list[float | None]] = {}
     for (lap, kind), i in (levels or {}).items():
@@ -222,6 +260,7 @@ def fit_race(race: RaceData) -> FitParams:
         clean_rmse=float(np.sqrt(np.mean(resid_kept**2))),
         driver_compounds=driver_compounds,
         level_by_lap=level_by_lap,
+        dirty_air=dirty_air,
     )
     estimate_missing_compounds(race.season, params)
     _fit_base_for_missing(race, params)
@@ -237,9 +276,9 @@ def _design(
     d_idx = {c: i for i, c in enumerate(drivers)}
     c_idx = {c: i for i, c in enumerate(compounds)}
     o_idx = {c: i for i, c in enumerate(off_cols)}
-    X = np.zeros((len(rows), n_d + n_mid + len(off_cols) + n_c))
+    X = np.zeros((len(rows), n_d + n_mid + len(off_cols) + n_c + 1))
     y = np.zeros(len(rows))
-    for r, (code, lap, comp, age, t) in enumerate(rows):
+    for r, (code, lap, comp, age, t, share) in enumerate(rows):
         X[r, d_idx[code]] = 1.0
         if levels is None:
             X[r, n_d] = lap
@@ -248,6 +287,7 @@ def _design(
         if comp in o_idx:
             X[r, n_d + n_mid + o_idx[comp]] = 1.0
         X[r, n_d + n_mid + len(off_cols) + c_idx[comp]] = age
+        X[r, -1] = share
         y[r] = t
     return X, y
 

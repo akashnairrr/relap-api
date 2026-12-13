@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import PrecomputeRun, Race, RaceModelRecord
 from app.services.simulator import RaceModel
 
-ENGINE_VERSION = "v1.3"
+ENGINE_VERSION = "v1.4"
 
 
 async def list_races(session: AsyncSession, season: int, today: dt.date) -> list[dict[str, Any]]:

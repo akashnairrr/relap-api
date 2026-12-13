@@ -72,7 +72,9 @@ def _strategies(rng: np.random.Generator) -> list[list[tuple[str, int]]]:
     return plans
 
 
-def make_test_race(seed: int = 7) -> RaceData:
+def make_test_race(seed: int = 7, dirty_air: float = 0.0) -> RaceData:
+    """A dry race with one safety car. dirty_air: seconds a car loses on a green lap it starts within 1 s of the car
+    ahead, fading out by 2.5 s."""
     rng = np.random.default_rng(seed)
     tp = TRUE_PARAMS
     n = len(NAMES)
@@ -125,6 +127,9 @@ def make_test_race(seed: int = 7) -> RaceData:
                 step += tp["pit_out"] if lap in pout else 0.0
                 if lap - 1 in SC_LAPS:
                     step += 2.0  # restart lap
+                elif prev_i is not None and lap not in pin and lap not in pout:
+                    follow = t_prev - times[prev_i][lap - 1]
+                    step += dirty_air * min(max((2.5 - follow) / 1.5, 0.0), 1.0)
             t = t_prev + step
             pitting = lap in pin or lap in pout
             if prev_t is not None and prev_i is not None and not pitting:

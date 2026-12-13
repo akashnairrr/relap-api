@@ -134,6 +134,8 @@ class FitParams:
     # kind of tyre (see tyre_kind), measured from the field. They replace the fuel term, and None
     # means nobody ran that kind of tyre on that lap.
     level_by_lap: dict[str, list[float | None]] = field(default_factory=dict)
+    # Seconds a car loses on a lap it starts close behind another car (see fit.dirty_air_share).
+    dirty_air: float = 0.0
 
     @property
     def changing_conditions(self) -> bool:
