@@ -61,6 +61,16 @@ A stint the timing data has no compound for gets one guessed from its lap times:
 
 The first load of a race takes a minute or two while FastF1 downloads it; after that it's cached in `.fastf1-cache/`. Each run prints a fit report: tyre wear per compound, pit loss, whether the no-change run matches the real race, and how close the model gets on its own.
 
+## Live site
+
+The API runs on Google Cloud Run (europe-west1), the database on Neon, and the site on Vercel.
+
+- **Deploys:** every push to `main` that passes CI builds the image without the test tools (`--build-arg INSTALL_DEV=false`) and deploys it (the `deploy` job in `ci.yml`). The job is skipped until the `GCP_*` repository variables exist.
+- **First-time setup:** create a Google Cloud project with billing linked, then run `bash deploy/gcp-setup.sh PROJECT_ID` once in Cloud Shell. It asks for the database address and prints the GitHub variables to add.
+- **Database address:** use Neon's direct address, not the `-pooler` one, in the form `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require` (Neon shows `postgresql://...?sslmode=require&channel_binding=require`; change the start and the end).
+- **New races:** the live API never calls FastF1. After a race weekend, load it from your computer straight into the live database: `DATABASE_URL='<Neon address>' uv run python -m app.scripts.precompute season 2026`.
+- **Engine changes:** Cloud Run gives the API CPU only while it answers a request, so `REFIT_ON_START` is off there. After deploying an `ENGINE_VERSION` bump, run `DATABASE_URL='<Neon address>' uv run python -m app.scripts.precompute refit` from your computer.
+
 ## API
 
 - `GET /api/health`
