@@ -82,10 +82,10 @@ CI (`.github/workflows/ci.yml`) runs lint, types and tests on pull requests and 
 
 ## How the simulation works (v1)
 
-Each lap time is `base pace + fuel term + compound offset + wear x tyre age`, fitted per race on clean laps (no lap 1, pit laps, or safety car laps). For a what-if, the edited driver's lap is their real lap plus the model's difference between the new and real tyres and stops, so with no change it's exactly the real race. Real-race effects the model doesn't know about stay in. A pass the real race didn't have needs a pace advantage above the track's overtaking threshold. There's no passing under a safety car or VSC, and the queue closes up behind a safety car. A stop under a safety car costs the share of a normal stop measured in that race.
+Each lap time is `base pace + fuel term + compound offset + wear x tyre age`, fitted per race on clean laps (no lap 1, pit laps, or safety car laps). For a what-if, the edited driver's lap is their real lap plus the model's difference between the new and real tyres and stops, so with no change it's exactly the real race. Real-race effects the model doesn't know about stay in. A pass the real race didn't have needs a pace advantage above the track's overtaking threshold. There's no passing under a VSC. Under a safety car the whole field queues: nobody passes anyone except through the pits, and a car whose race changed takes the queue slot of its place, moving the cars behind it down (they keep that loss after the restart). A stop under a safety car costs the share of a normal stop measured in that race.
 
 Every compound of the race can be picked. From 2019 that's always soft, medium and hard; a compound nobody ran gets its pace and wear estimated from the compounds either side of it, and the result says so.
 
 Wet and mixed races are in. When wet-weather tyres were run, each lap gets its own pace for slicks and for wet-weather tyres, measured from the cars that ran each. A swap between the two is priced from that gap, and refused on laps where the field didn't run both.
 
-Not in v1: safety car edits (v2), crashes and red flags (v3), rivals reacting (v2 or v3).
+Not yet: rivals changing their own strategy, overtaking rules for rivals on green laps, safety car edits (v2), crashes and red flags (v3).

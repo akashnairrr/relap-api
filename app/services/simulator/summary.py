@@ -142,7 +142,10 @@ def _confidence(model: RaceModel, result: dict[str, Any]) -> dict[str, Any]:
             "the cars that ran each, so it's only as good as how many did."
         )
     if not result["unchanged"]:
-        notes.append("Everyone else replays their real race and doesn't react to this strategy.")
+        notes.append(
+            "Everyone else keeps their real strategy and lap times. They only move when a safety-car queue moves "
+            "them, and they don't change their strategy in response."
+        )
     if result["held"]:
         notes.append("Traffic is modelled simply: a pass needs a clear pace advantage, set per track.")
     if q.get("pit_loss_default"):

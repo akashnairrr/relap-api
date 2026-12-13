@@ -249,3 +249,108 @@ def make_mixed_race(seed: int = 3) -> RaceData:
         total_laps=MIXED_LAPS,
         drivers=drivers,
     )
+
+
+LATE_SC_LAPS = 58
+LATE_SC = {53, 54, 55, 56, 57}  # the safety car comes out on lap 53; the race restarts for the last lap
+
+
+def make_late_safety_car_race(seed: int = 11) -> RaceData:
+    """A late safety car and a one-lap shoot-out: the shape of a title decider.
+
+    ARL leads on old hards by about 10 seconds. BEC pits under the safety car for new softs, the queue closes up
+    behind ARL, and BEC passes ARL on the last lap. Nobody else stops under the safety car.
+    """
+    rng = np.random.default_rng(seed)
+    tp = TRUE_PARAMS
+    names = NAMES[:12]
+    n = len(names)
+    base = [88.0, 88.2, *[88.7 + 0.1 * i for i in range(n - 2)]]
+    plans: list[list[tuple[str, int]]] = []
+    for i in range(n):
+        if i == 0:
+            plans.append([("MEDIUM", 14), ("HARD", LATE_SC_LAPS)])
+        elif i == 1:
+            plans.append([("MEDIUM", 14), ("HARD", 53), ("SOFT", LATE_SC_LAPS)])
+        else:
+            plans.append([("MEDIUM", 15 + i), ("HARD", LATE_SC_LAPS)])
+
+    state = []
+    for plan in plans:
+        comp, age, pin, pout, stint = {}, {}, set(), set(), {}
+        start = 1
+        for s_idx, (c, end) in enumerate(plan):
+            for lap in range(start, end + 1):
+                comp[lap], age[lap], stint[lap] = c, (2 if s_idx == 0 else 1) + lap - start, s_idx + 1
+            if end < LATE_SC_LAPS:
+                pin.add(end)
+                pout.add(end + 1)
+            start = end + 1
+        state.append((comp, age, pin, pout, stint))
+
+    times: dict[int, dict[int, float]] = {i: {1: 95.0 + 0.6 * i + abs(rng.normal(0, 0.1))} for i in range(n)}
+    for lap in range(2, LATE_SC_LAPS + 1):
+        order = sorted((times[i][lap - 1], i) for i in range(n))
+        prev_t: float | None = None
+        prev_i: int | None = None
+        for t_prev, i in order:
+            comp, age, pin, pout, _ = state[i]
+            pit = (tp["pit_in"] if lap in pin else 0.0) + (tp["pit_out"] if lap in pout else 0.0)
+            if lap in LATE_SC:
+                # The leader follows the safety car and the cars behind catch up to the queue, 8 s a lap.
+                # A car in the pits pays half its pit loss and rejoins wherever that puts it.
+                if pit:
+                    times[i][lap] = t_prev + 125.0 + 0.5 * pit + rng.normal(0, 0.05)
+                    continue
+                t = t_prev + (125.0 if prev_t is None else 117.0) + rng.normal(0, 0.05)
+                if prev_t is not None:
+                    t = max(t, prev_t + 0.9)
+            else:
+                step = (
+                    base[i]
+                    + tp["fuel_per_lap"] * lap
+                    + tp["offset"][comp[lap]]
+                    + tp["deg"][comp[lap]] * age[lap]
+                    + rng.normal(0, 0.15)
+                    + pit
+                )
+                if lap - 1 in LATE_SC:
+                    step += 2.0  # restart lap
+                t = t_prev + step
+                if prev_t is not None and prev_i is not None and not pit and t < prev_t + 0.3:
+                    ahead_step = prev_t - times[prev_i][lap - 1]
+                    if ahead_step - step < 0.8:
+                        t = prev_t + 0.4
+            times[i][lap] = t
+            if prev_t is None or t > prev_t:
+                prev_t, prev_i = t, i
+
+    drivers = []
+    for i, (code, name, team) in enumerate(names):
+        comp, age, pin, pout, stint = state[i]
+        laps = [
+            Lap(
+                lap=lap,
+                time=round(times[i][lap], 3),
+                compound=comp[lap],
+                tyre_age=age[lap],
+                stint=stint[lap],
+                pit_in=lap in pin,
+                pit_out=lap in pout,
+                status=SC if lap in LATE_SC else GREEN,
+            )
+            for lap in range(1, LATE_SC_LAPS + 1)
+        ]
+        drivers.append(
+            DriverData(code=code, name=name, team=team, grid=i + 1, finish_position=None, status="Finished", laps=laps)
+        )
+    for pos, d in enumerate(sorted(drivers, key=lambda d: d.laps[-1].time), start=1):
+        d.finish_position = pos
+    return RaceData(
+        season=2021,
+        round=22,
+        event_name="Test Grand Prix",
+        circuit="Test Circuit",
+        total_laps=LATE_SC_LAPS,
+        drivers=drivers,
+    )

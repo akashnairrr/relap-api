@@ -1,5 +1,6 @@
 import copy
 import json
+from typing import Any
 
 import pytest
 
@@ -8,6 +9,7 @@ from app.services.simulator.fit import estimate_missing_compounds, offered_dry_c
 from app.tests.synthetic import (
     MIXED_TRUE,
     TRUE_PARAMS,
+    make_late_safety_car_race,
     make_mixed_race,
     make_test_race,
     mixed_slick_level,
@@ -145,3 +147,68 @@ def test_retiring_into_the_pits_keeps_the_real_race_exact():
         res = simulate(m, "KOV", stints)
         assert all(r["gap_to_real"] == 0 for r in res["laps"])
         assert m.quality["baseline"]["max_time_error"] == 0.0
+
+
+@pytest.fixture(scope="module")
+def late_sc():
+    return build_model(make_late_safety_car_race())
+
+
+def _queue_order_kept(model: RaceModel, res: dict[str, Any]) -> None:
+    """On every safety-car lap, any two cars that aren't pitting keep their order from the lap before."""
+    code = res["driver"]
+    sc_laps = sorted({lap.lap for d in model.race.drivers for lap in d.laps if lap.status == "sc"})
+    pits = {d.code: {lap.lap for lap in d.laps if lap.pit_in or lap.pit_out} for d in model.race.drivers}
+    pits[code] = {r["lap"] for r in res["laps"] if r["sim_pit"]}
+    pos = {c: v["sim"] for c, v in res["positions"].items()}
+    for n in sc_laps:
+        cars = [c for c in pos if pos[c][n - 1] and pos[c][n - 2] and n not in pits[c]]
+        for a in cars:
+            for b in cars:
+                if (pos[a][n - 2] < pos[b][n - 2]) != (pos[a][n - 1] < pos[b][n - 1]):
+                    raise AssertionError(f"{a} and {b} swap places under the safety car on lap {n}")
+
+
+def test_late_safety_car_race_replays_exactly(late_sc):
+    assert late_sc.quality["baseline"]["max_time_error"] == 0.0
+    assert late_sc.quality["baseline"]["position_mismatches"] == 0
+    # The real race: ARL stays out on old hards and BEC, on new softs, passes on the last lap.
+    assert late_sc.race.driver("BEC").finish_position == 1
+
+
+def test_leader_who_pits_with_the_car_behind_under_a_safety_car_keeps_the_lead(late_sc):
+    res = simulate(late_sc, "ARL", [Stint("MEDIUM", 1, 14), Stint("HARD", 15, 53), Stint("SOFT", 54, 58)])
+    assert all(r["sim_position"] == 1 for r in res["laps"] if r["lap"] >= 50)
+    assert res["final"]["sim_position"] == 1
+    assert res["classification"][1]["code"] == "BEC"
+    _queue_order_kept(late_sc, res)
+
+
+def test_a_car_that_loses_places_in_the_pits_under_a_safety_car_stays_behind(late_sc):
+    # CAS stops under the safety car too: it rejoins behind the cars that were close behind it and stays there.
+    res = simulate(late_sc, "CAS", [Stint("MEDIUM", 1, 17), Stint("HARD", 18, 53), Stint("SOFT", 54, 58)])
+    real_pos = res["laps"][52]["real_position"]
+    assert res["laps"][56]["sim_position"] > real_pos
+    _queue_order_kept(late_sc, res)
+
+
+def test_nobody_passes_under_a_safety_car(model):
+    for code, stints in [
+        ("ARL", [Stint("SOFT", 1, 17), Stint("HARD", 18, 29), Stint("MEDIUM", 30, 52)]),
+        ("HAN", [Stint("MEDIUM", 1, 25), Stint("HARD", 26, 52)]),
+        ("ARL", [Stint("SOFT", 1, 17), Stint("MEDIUM", 18, 52)]),
+    ]:
+        _queue_order_kept(model, simulate(model, code, stints))
+
+
+def test_rivals_moved_down_by_the_queue_keep_the_loss(late_sc):
+    # ARL pits with BEC under the safety car, so ARL takes the lead slot and BEC drops back one slot.
+    res = simulate(late_sc, "ARL", [Stint("MEDIUM", 1, 14), Stint("HARD", 15, 53), Stint("SOFT", 54, 58)])
+    real = {d.code: {lap.lap: lap.time for lap in d.laps} for d in late_sc.race.drivers}
+    sim_class = {r["code"]: r["sim_position"] for r in res["classification"]}
+    real_class = {r["code"]: r["real_position"] for r in res["classification"]}
+    assert sim_class["BEC"] == real_class["BEC"] + 1
+    # Everyone but ARL keeps their real order behind ARL, so the queue moved nobody else.
+    others = sorted((c for c in sim_class if c != "ARL"), key=lambda c: sim_class[c])
+    assert others == sorted(others, key=lambda c: real_class[c])
+    assert real["BEC"][58] < real["ARL"][58]
