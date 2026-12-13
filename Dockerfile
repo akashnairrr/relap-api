@@ -6,7 +6,7 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
 WORKDIR /code
 
 # The test tools come in by default (CI and local Docker run pytest in this image);
-# the live image is built with --build-arg INSTALL_DEV=false.
+# the live image is built with INSTALL_DEV=false (render.yaml).
 ARG INSTALL_DEV=true
 COPY pyproject.toml uv.lock .python-version ./
 RUN if [ "$INSTALL_DEV" = true ]; then uv sync --locked --group dev --no-cache; else uv sync --locked --no-dev --no-cache; fi

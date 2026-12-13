@@ -1,0 +1,22 @@
+# Render Blueprint for the live API: New > Blueprint in Render, then pick this repository.
+services:
+  - type: web
+    name: relap-api
+    runtime: docker
+    plan: free
+    region: frankfurt # next to the Neon database (AWS eu-central-1)
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass # deploy main only after CI passes
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Render asks for it once: Neon's direct address, postgresql+asyncpg://...?ssl=require
+      - key: INSTALL_DEV # Render passes env vars to the Docker build as build args
+        value: "false"
+      - key: ENVIRONMENT
+        value: prod
+      - key: REFIT_ON_START
+        value: "false"
+      - key: PORT # uvicorn listens on 8000 (see Dockerfile)
+        value: "8000"
