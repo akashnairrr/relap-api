@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from .engine import Stint, classify, positions_by_lap, real_stints, simulate
-from .fit import DEFAULT_PIT_IN, DEFAULT_PIT_OUT, fit_race, lap_times
+from .fit import DEFAULT_PIT_IN, DEFAULT_PIT_OUT, fit_race, lap_times, set_tyre_life
 from .guess import guess_unknown_stints
 from .model import NEUTRAL_STATUSES, UNKNOWN_COMPOUNDS, RaceData, RaceModel
 
@@ -97,6 +97,8 @@ def data_check(race: RaceData) -> dict[str, Any]:
 def build_model(race: RaceData) -> RaceModel:
     params = fit_race(race)
     guessed = guess_unknown_stints(race, params)
+    if guessed:
+        set_tyre_life(race, params)  # guessed stints count too, so no real lap is past a tyre's life
     model = RaceModel(race=race, params=params, quality={})
     model.quality = {
         "guessed_tyres": guessed,

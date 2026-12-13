@@ -18,6 +18,13 @@ following(d, l) is 1 for a lap started within 1 s of the car ahead, fading to 0 
 
 A compound nobody ran gets its offset and wear estimated from the compounds
 either side of it, so every compound of the race can be picked.
+
+Teams pit before a tyre falls away, so the laps above never show the drop-off.
+Each dry compound gets a usual life for the race instead (set_tyre_life): the
+oldest any car ran it, or a share of the race's medium life, whichever is longer.
+Past that life the model adds a drop-off (FitParams.drop_off). Because life is
+never shorter than what was run, every real lap has none, and the fit and the
+unchanged race stay exactly as they were.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ import numpy.typing as npt
 from scipy.optimize import lsq_linear
 
 from .model import (
+    DEFAULT_CLIFF,
     DRY_ORDER,
     DRY_SET_FROM_2019,
     GREEN,
@@ -76,6 +84,19 @@ CLEAN_AIR_GAP = 2.5
 DEFAULT_DIRTY_AIR = 0.2  # seconds per lap, when the race has too few laps either side to measure it
 MAX_DIRTY_AIR = 0.5
 MIN_DIRTY_AIR_LAPS = 20
+
+
+# A compound's usual life as a share of the medium's, for compounds run only in short stints and compounds nobody
+# ran. Starting values, to be tuned across stored races.
+LIFE_RATIO = {
+    "HYPERSOFT": 0.45,
+    "ULTRASOFT": 0.5,
+    "SUPERSOFT": 0.55,
+    "SOFT": 0.6,
+    "MEDIUM": 1.0,
+    "HARD": 1.4,
+    "SUPERHARD": 1.6,
+}
 
 
 def overtake_threshold_for(event_name: str, circuit: str) -> float:
@@ -263,6 +284,7 @@ def fit_race(race: RaceData) -> FitParams:
         dirty_air=dirty_air,
     )
     estimate_missing_compounds(race.season, params)
+    set_tyre_life(race, params)
     _fit_base_for_missing(race, params)
     _fit_pit_losses(race, params)
     return params
@@ -318,6 +340,28 @@ def estimate_missing_compounds(season: int, params: FitParams) -> None:
         deg_a, deg_b = params.deg_per_lap[a], params.deg_per_lap[b]
         params.deg_per_lap[c] = min(max(deg_a + w * (deg_b - deg_a), 0.0), 1.0)
         params.estimated_compounds.append(c)
+
+
+def set_tyre_life(race: RaceData, params: FitParams) -> None:
+    """Each dry compound's usual life in this race, and the default drop-off past it.
+
+    Life is the oldest any car ran that compound (so no real lap is past it), or its LIFE_RATIO share of the medium's
+    life, whichever is longer. The medium's life is the longest the race's evidence supports: each compound's oldest
+    lap divided by its ratio. A compound run only in short stints, or not at all, gets its life from that ratio.
+    Wet-weather tyres get none: the changing track carries their pace.
+    """
+    oldest: dict[str, int] = {}
+    for d in race.drivers:
+        for lap in d.laps:
+            if lap.compound in LIFE_RATIO and lap.compound in params.deg_per_lap and lap.tyre_age:
+                oldest[lap.compound] = max(oldest.get(lap.compound, 0), lap.tyre_age)
+    if not oldest:
+        return
+    medium = max(age / LIFE_RATIO[c] for c, age in oldest.items())
+    params.tyre_life = {
+        c: max(oldest.get(c, 0), round(LIFE_RATIO[c] * medium)) for c in params.deg_per_lap if c in LIFE_RATIO
+    }
+    params.cliff = dict.fromkeys(params.tyre_life, DEFAULT_CLIFF)
 
 
 def _fit_base_for_missing(race: RaceData, params: FitParams) -> None:

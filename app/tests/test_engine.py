@@ -6,7 +6,15 @@ import pytest
 
 from app.services.simulator import RaceModel, Stint, StrategyError, build_model, real_stints, simulate
 from app.services.simulator.engine import MAX_REACTIONS, _race_context, _reaction_options, real_pass
-from app.services.simulator.fit import dirty_air_share, estimate_missing_compounds, gaps_ahead, offered_dry_compounds
+from app.services.simulator.fit import (
+    LIFE_RATIO,
+    dirty_air_share,
+    estimate_missing_compounds,
+    gaps_ahead,
+    offered_dry_compounds,
+    set_tyre_life,
+)
+from app.services.simulator.model import DEFAULT_CLIFF, MAX_DROP_OFF
 from app.tests.synthetic import (
     MIXED_TRUE,
     TRUE_PARAMS,
@@ -394,3 +402,69 @@ def test_reacting_rivals_are_quick(model):
     for _ in range(5):
         simulate(model, "ARL", stints)
     assert (time.perf_counter() - t) / 5 < 0.25
+
+
+def test_drop_off_is_zero_up_to_life_and_grows_after(model):
+    p = copy.deepcopy(model.params)
+    p.tyre_life["SOFT"], p.cliff["SOFT"] = 20, DEFAULT_CLIFF
+    assert p.drop_off("SOFT", 20) == 0.0
+    assert p.drop_off("SOFT", 21) == pytest.approx(DEFAULT_CLIFF)
+    assert p.drop_off("SOFT", 30) == pytest.approx(DEFAULT_CLIFF * 100)
+    assert p.drop_off("SOFT", 80) == MAX_DROP_OFF
+    assert p.tyre_term("SOFT", 30) - p.tyre_term("SOFT", 20) == pytest.approx(
+        p.deg_per_lap["SOFT"] * 10 + DEFAULT_CLIFF * 100
+    )
+    assert p.drop_off("INTERMEDIATE", 99) == 0.0  # wet-weather tyres have no life
+
+
+def test_tyre_life_covers_every_real_lap(model):
+    p = model.params
+    assert set(p.tyre_life) == {"SOFT", "MEDIUM", "HARD"}
+    for d in model.race.drivers:
+        for lap in d.laps:
+            assert p.drop_off(lap.compound, lap.tyre_age) == 0.0
+    # A compound's life is never shorter than its share of the medium's.
+    for c, life in p.tyre_life.items():
+        assert life >= LIFE_RATIO[c] * p.tyre_life["MEDIUM"] - 1
+
+
+def test_a_compound_nobody_ran_gets_its_life_from_the_ratio(model):
+    p = copy.deepcopy(model.params)
+    race = copy.deepcopy(model.race)
+    for d in race.drivers:  # as if nobody ran the hard
+        for lap in d.laps:
+            if lap.compound == "HARD":
+                lap.compound = "UNKNOWN"
+    set_tyre_life(race, p)
+    assert p.tyre_life["HARD"] == round(LIFE_RATIO["HARD"] * p.tyre_life["MEDIUM"])
+
+
+def test_a_long_soft_stint_drops_off(model):
+    stints = [Stint("SOFT", 1, 40), Stint("HARD", 41, 52)]
+    straight = copy.deepcopy(model)
+    straight.params.tyre_life = {}
+    with_drop = simulate(model, "ARL", stints)
+    without = simulate(straight, "ARL", stints)
+    assert with_drop["final"]["time_delta"] > without["final"]["time_delta"] + 20
+    assert with_drop["final"]["sim_position"] > without["final"]["sim_position"]
+    over = [r for r in with_drop["laps"] if r["drop_off"] > 0]
+    assert over and over[0]["sim_tyre_age"] == model.params.tyre_life["SOFT"] + 1
+    assert "drop-off" in with_drop["summary"]
+
+
+def test_a_stint_within_life_is_unchanged_by_the_drop_off(model):
+    stints = [Stint("SOFT", 1, 19), Stint("HARD", 20, 52)]
+    straight = copy.deepcopy(model)
+    straight.params.tyre_life = {}
+    a, b = simulate(model, "ARL", stints), simulate(straight, "ARL", stints)
+    assert a["final"] == b["final"]
+    assert all(r["drop_off"] == 0 for r in a["laps"])
+    assert "drop-off" not in a["summary"]
+
+
+def test_a_model_stored_before_the_drop_off_still_loads(model):
+    data = json.loads(json.dumps(model.to_dict()))
+    del data["params"]["tyre_life"], data["params"]["cliff"]
+    old = RaceModel.from_dict(data)
+    assert old.params.tyre_life == {} and old.params.drop_off("SOFT", 60) == 0.0
+    assert simulate(old, "ARL", [Stint("SOFT", 1, 40), Stint("HARD", 41, 52)])["final"]["laps"] == 52

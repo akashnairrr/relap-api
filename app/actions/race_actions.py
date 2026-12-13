@@ -104,6 +104,7 @@ async def get_race(session: AsyncSession, cache: ModelCache, season: int, rnd: i
             deg_per_lap={c: round(v, 3) for c, v in p.deg_per_lap.items()},
             compound_offset={c: round(v, 3) for c, v in p.compound_offset.items()},
             clean_lap_error=round(p.clean_mae, 3),
+            tyre_life=p.tyre_life,
         ),
         quality=model.quality,
     )

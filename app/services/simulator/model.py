@@ -26,6 +26,11 @@ COMPOUND_ORDER = [*DRY_ORDER, "INTERMEDIATE", "WET"]
 # From 2019 every race has the same three dry compounds, whether or not anyone ran them all.
 DRY_SET_FROM_2019 = ["SOFT", "MEDIUM", "HARD"]
 
+# Tyre drop-off: past a compound's usual life for the race, each lap costs cliff * (laps over life) ** 2 more,
+# up to MAX_DROP_OFF a lap (past that a real car pits or the tyre fails).
+DEFAULT_CLIFF = 0.02
+MAX_DROP_OFF = 5.0
+
 
 def is_wet(compound: str | None) -> bool:
     return compound in WET_COMPOUNDS
@@ -136,16 +141,30 @@ class FitParams:
     level_by_lap: dict[str, list[float | None]] = field(default_factory=dict)
     # Seconds a car loses on a lap it starts close behind another car (see fit.dirty_air_share).
     dirty_air: float = 0.0
+    # Laps each dry compound usually lasts in this race, and how steeply it drops off past that (see drop_off).
+    # Races fitted before the drop-off have neither, and wear on them stays a straight line.
+    tyre_life: dict[str, int] = field(default_factory=dict)
+    cliff: dict[str, float] = field(default_factory=dict)
 
     @property
     def changing_conditions(self) -> bool:
         return bool(self.level_by_lap)
 
+    def drop_off(self, compound: str | None, age: int | None) -> float:
+        """Extra seconds a lap costs once a tyre is past its usual life; zero up to it."""
+        life = self.tyre_life.get(compound or "")
+        if life is None:
+            return 0.0
+        over = max(int(age or 1), 1) - life
+        if over <= 0:
+            return 0.0
+        return min(self.cliff.get(compound or "", DEFAULT_CLIFF) * over**2, MAX_DROP_OFF)
+
     def tyre_term(self, compound: str | None, age: int | None) -> float:
         if compound is None or compound not in self.deg_per_lap:
             return 0.0
         a = max(int(age or 1), 1)
-        return self.compound_offset.get(compound, 0.0) + self.deg_per_lap[compound] * a
+        return self.compound_offset.get(compound, 0.0) + self.deg_per_lap[compound] * a + self.drop_off(compound, a)
 
     def level(self, lap: int, compound: str | None) -> float | None:
         levels = self.level_by_lap.get(tyre_kind(compound), [])
