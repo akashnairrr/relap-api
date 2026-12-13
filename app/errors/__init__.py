@@ -7,9 +7,11 @@ from pydantic import BaseModel
 
 
 class ErrorCode(StrEnum):
+    NOT_FOUND = "not_found"
     RACE_NOT_FOUND = "race_not_found"
     RACE_NOT_PROCESSED = "race_not_processed"
     DRIVER_NOT_IN_RACE = "driver_not_in_race"
+    DRIVER_HAS_NO_LAPS = "driver_has_no_laps"
     INVALID_STRATEGY = "invalid_strategy"
     VALIDATION_ERROR = "validation_error"
     RATE_LIMITED = "rate_limited"
@@ -18,9 +20,11 @@ class ErrorCode(StrEnum):
 
 
 STATUS: dict[ErrorCode, int] = {
+    ErrorCode.NOT_FOUND: 404,
     ErrorCode.RACE_NOT_FOUND: 404,
     ErrorCode.RACE_NOT_PROCESSED: 404,
     ErrorCode.DRIVER_NOT_IN_RACE: 404,
+    ErrorCode.DRIVER_HAS_NO_LAPS: 400,
     ErrorCode.INVALID_STRATEGY: 400,
     ErrorCode.VALIDATION_ERROR: 422,
     ErrorCode.RATE_LIMITED: 429,

@@ -117,13 +117,15 @@ async def simulate_race(
     try:
         model.race.driver(body.driver)
     except KeyError:
-        if any(n.code == body.driver for n in model.race.non_starters):
+        non_starter = next((n for n in model.race.non_starters if n.code == body.driver), None)
+        if non_starter is not None:
             raise DomainError(
-                ErrorCode.INVALID_STRATEGY,
-                f"{body.driver} has no laps in this race, so there's no race to change for them.",
+                ErrorCode.DRIVER_HAS_NO_LAPS,
+                f"{non_starter.name} has no laps in this race, so there's no race to change for them.",
+                {"driver": body.driver, "status": non_starter.status},
             ) from None
         raise DomainError(
-            ErrorCode.DRIVER_NOT_IN_RACE, f"{body.driver} didn't start this race.", {"driver": body.driver}
+            ErrorCode.DRIVER_NOT_IN_RACE, f"{body.driver} isn't in this race.", {"driver": body.driver}
         ) from None
     stints = [Stint(s.compound.upper(), s.start_lap, s.end_lap) for s in body.stints]
     try:

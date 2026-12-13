@@ -54,7 +54,10 @@ async def test_a_driver_with_no_laps_is_listed_but_cant_be_changed(client: Async
     ]
     r = await client.post("/api/races/2021/1/simulate", json={"driver": "DNS", "stints": stints})
     assert r.status_code == 400
-    assert r.json()["code"] == "invalid_strategy"
+    body = r.json()
+    assert body["code"] == "driver_has_no_laps"
+    assert body["params"] == {"driver": "DNS", "status": "Did not start"}
+    assert body["detail"].startswith("Dee Enness has no laps")
 
 
 async def test_simulate_unchanged_matches_reality(client: AsyncClient):
@@ -96,7 +99,14 @@ async def test_errors_use_one_body_shape(client: AsyncClient):
     assert r.json()["code"] == "invalid_strategy"
 
     r = await client.post("/api/races/2021/1/simulate", json={"driver": "XXX", "stints": one_compound})
+    assert r.status_code == 404
     assert r.json()["code"] == "driver_not_in_race"
+    assert r.json()["params"] == {"driver": "XXX"}
+
+    r = await client.get("/api/nothing-here")
+    assert r.status_code == 404
+    assert r.json()["code"] == "not_found"
+    assert r.json()["request_id"]
 
     r = await client.post("/api/races/2021/1/simulate", json={"driver": "XXX", "stints": []})
     assert r.status_code == 422
