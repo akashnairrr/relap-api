@@ -19,6 +19,7 @@ setup_logging()
 app = FastAPI(title="ReLap API", version=app_version(), lifespan=lifespan)
 app.state.model_cache = ModelCache(settings.MODEL_CACHE_SIZE)
 app.state.simulate_limiter = RateLimiter(settings.SIMULATE_PER_MINUTE)
+app.state.proxy_secret = settings.PROXY_SECRET.get_secret_value() if settings.PROXY_SECRET else None
 app.state.simulation_gate = SimulationGate(settings.SIMULATE_CONCURRENCY, settings.SIMULATE_WAIT)
 
 register_error_handlers(app)

@@ -1,6 +1,7 @@
 """Limits on simulations, the API's one CPU-heavy call: a per-client rate limit and a cap on how many run at once."""
 
 import asyncio
+import hmac
 import math
 import time
 from collections import deque
@@ -14,19 +15,25 @@ from app.errors import DomainError, ErrorCode
 
 WINDOW = 60.0
 MAX_CLIENTS = 10_000
+PROXY_HEADER = "x-relap-proxy-secret"
+CLIENT_IP_HEADER = "x-relap-client-ip"
 
 
-def client_ip(request: Request) -> str:
-    """The visitor's address. The site's proxy (Vercel) puts it first in X-Forwarded-For.
+def client_key(request: Request, proxy_secret: str | None) -> str:
+    """Who the rate limit counts a request against.
 
-    A caller can fake that header, so this limit only slows down honest overuse; the cap on
-    simulations running at once is what protects the server.
+    The browser never calls the API directly: the site (Vercel) forwards /api to it, so the API's own view of
+    the caller is Vercel or Render's load balancer. The site adds the visitor's address and a shared secret;
+    only a request with that secret may name the visitor. Anything else (a direct caller, or any caller when
+    no secret is set) is counted by its connection address, which behind Render's load balancer puts every
+    direct caller in one shared bucket.
     """
-    forwarded = request.headers.get("x-forwarded-for", "")
-    first = forwarded.split(",")[0].strip()
-    if first:
-        return first[:64]
-    return request.client.host if request.client else "unknown"
+    if proxy_secret:
+        sent = request.headers.get(PROXY_HEADER, "")
+        visitor = request.headers.get(CLIENT_IP_HEADER, "").strip()
+        if visitor and hmac.compare_digest(sent.encode(), proxy_secret.encode()):
+            return "site:" + visitor[:64]
+    return "direct:" + (request.client.host if request.client else "unknown")
 
 
 class RateLimiter:
@@ -78,7 +85,8 @@ class SimulationGate:
 
 def check_simulate_rate(request: Request) -> None:
     limiter: RateLimiter = request.app.state.simulate_limiter
-    retry_after = limiter.hit(client_ip(request))
+    proxy_secret: str | None = request.app.state.proxy_secret
+    retry_after = limiter.hit(client_key(request, proxy_secret))
     if retry_after is not None:
         raise DomainError(
             ErrorCode.RATE_LIMITED,
