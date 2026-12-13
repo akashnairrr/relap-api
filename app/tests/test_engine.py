@@ -273,3 +273,14 @@ def test_dirty_air_costs_a_car_stuck_behind(dirty):
     clean.params.dirty_air = 0.0
     without = simulate(clean, "CAS", stints)
     assert with_air["effects"]["traffic"] != without["effects"]["traffic"]
+
+
+def test_cars_that_stop_together_under_a_safety_car_keep_their_gap(late_sc):
+    # BEC really stops on laps 53 and 54 under the safety car. ARL stopping on the same laps drives the pit laps BEC
+    # drove, so it rejoins as far ahead of BEC as it was before the stop.
+    res = simulate(late_sc, "ARL", [Stint("MEDIUM", 1, 14), Stint("HARD", 15, 53), Stint("SOFT", 54, 58)])
+    real = {d.code: {lap.lap: lap.time for lap in d.laps} for d in late_sc.race.drivers}
+    rows = {r["lap"]: r for r in res["laps"]}
+    for n in (53, 54):
+        assert rows[n]["sim_lap_time"] == pytest.approx(real["BEC"][n] - real["BEC"][n - 1], abs=1e-3)
+    assert res["positions"]["ARL"]["sim"][53] < res["positions"]["BEC"]["sim"][53]

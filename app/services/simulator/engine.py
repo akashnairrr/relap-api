@@ -18,6 +18,10 @@ Nobody makes a new pass under a VSC. A car that starts a lap closer behind
 another than it really did pays the dirty-air cost for the difference, and one
 now in clean air gains it back. Cars in or out of the pits don't hold anyone up.
 
+A stop the real race didn't have, made under a safety car or VSC on the same
+laps as rivals that really stopped then, drives the pit laps they drove (their
+median), so cars that stop together keep their order and gap.
+
 Under a safety car (or a red flag) the whole field queues, so nobody passes
 anyone except through the pits. The queue's slots, each car's end-of-lap time,
 stay as they were in the real race; a car whose race has changed takes the slot
@@ -288,6 +292,24 @@ def requeue(
     return {c: s for c, s in zip(order, slots, strict=True) if abs(s - sim_times[c][lap]) > TOLERANCE}
 
 
+def peer_pit_lap(race: RaceData, rivals: list[str], lap: int, kind: str) -> float | None:
+    """The median real lap time, on this lap, of the rivals whose real stop had its in-lap (kind "in") or out-lap
+    (kind "out") here, with the other half of the stop on the lap next to it; None when nobody stopped then."""
+    times: list[float] = []
+    for d in race.drivers:
+        if d.code not in rivals:
+            continue
+        laps = d.lap_map()
+        cur, prev, nxt = laps.get(lap), laps.get(lap - 1), laps.get(lap + 1)
+        if cur is None or prev is None:
+            continue
+        in_lap = kind == "in" and cur.pit_in and nxt is not None and nxt.pit_out and not cur.pit_out
+        out_lap = kind == "out" and cur.pit_out and prev.pit_in and not cur.pit_in
+        if in_lap or out_lap:
+            times.append(cur.time - prev.time)
+    return float(np.median(times)) if times else None
+
+
 def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]:
     race, p = model.race, model.params
     driver = race.driver(code)
@@ -345,7 +367,15 @@ def simulate(model: RaceModel, code: str, stints: list[Stint]) -> dict[str, Any]
             if not neutral and gap is not None:
                 tyre_d = p.tyre_term(comp_n[n], age_n[n]) - p.tyre_term(lap.compound, lap.tyre_age) + gap
 
-            if same_pit or n == 1 or not (lap.pit_in or lap.pit_out):
+            # A new stop under a safety car or VSC: drive the pit laps the cars that really stopped on those laps
+            # drove, so cars that stop together keep their order and gap.
+            peer = None
+            if neutral and not same_pit and n > 1 and n_in != n_out:
+                peer = peer_pit_lap(race, rivals, n, "in" if n_in else "out")
+            if peer is not None:
+                cand = peer
+                pit_part = cand - lt_real[n]
+            elif same_pit or n == 1 or not (lap.pit_in or lap.pit_out):
                 if gap is None:
                     raise StrategyError(_no_field_data(p, n, lap.compound, comp_n[n]))
                 cand = lt_real[n] + tyre_d + (pit_new - pit_real)
