@@ -47,6 +47,32 @@ def _reaction_lines(reactions: list[dict[str, Any]], names: dict[str, str]) -> l
     return lines
 
 
+def _drop_off_lines(model: RaceModel, laps: list[dict[str, Any]], name: str) -> list[str]:
+    """One line per stint the edited car runs past its tyre's usual life, with what the drop-off costs."""
+    stints: list[list[dict[str, Any]]] = []
+    for r in laps:
+        if r["drop_off"] <= 0:
+            continue
+        prev = stints[-1][-1] if stints else None
+        if prev and prev["sim_compound"] == r["sim_compound"] and r["sim_tyre_age"] > prev["sim_tyre_age"]:
+            stints[-1].append(r)
+        else:
+            stints.append([r])
+    lines = []
+    for rows in stints:
+        cost = sum(r["drop_off"] for r in rows)
+        if cost < 0.5:
+            continue
+        comp = rows[0]["sim_compound"]
+        life = model.params.tyre_life.get(comp)
+        short = COMPOUND_SHORT.get(comp, comp.lower())
+        lines.append(
+            f"{name}'s {short}s pass their usual life of {life} laps on lap {rows[0]['lap']}, "
+            f"and the drop-off after that costs {cost:.1f} s."
+        )
+    return lines
+
+
 def build_summary(model: RaceModel, result: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     code = result["driver"]
     name = result["driver_name"].split()[-1] if result["driver_name"] else code
@@ -99,6 +125,7 @@ def build_summary(model: RaceModel, result: dict[str, Any]) -> tuple[str, dict[s
             why.append(f"the stops {'cost' if pit > 0 else 'save'} {abs(pit):.1f} s")
         if why:
             parts.append("Over the race, " + " and ".join(why) + ".")
+        parts.extend(_drop_off_lines(model, result["laps"], name))
 
         if result["held"]:
             by_driver: dict[str, list[dict[str, Any]]] = {}

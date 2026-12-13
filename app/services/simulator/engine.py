@@ -471,6 +471,8 @@ def _run(ctx: _Race, plans: dict[str, Plan], primary: str) -> _Run:
                 "real_tyre_age": lap.tyre_age,
                 "sim_compound": plan.comp[n],
                 "sim_tyre_age": plan.age[n],
+                # Seconds of this lap's tyre cost that come from running past the tyre's usual life
+                "drop_off": 0.0 if lap.status in NEUTRAL_STATUSES else p.drop_off(plan.comp[n], plan.age[n]),
                 "real_pit": "in" if lap.pit_in else ("out" if lap.pit_out else None),
                 "sim_pit": "in" if n in plan.pit_in else ("out" if n in plan.pit_out else None),
             }
@@ -660,6 +662,7 @@ def simulate(model: RaceModel, code: str, stints: list[Stint], rivals_react: boo
         row["sim_lap_time"] = round(float(row["sim_lap_time"]), 3)
         row["real_lap_time"] = round(float(row["real_lap_time"]), 3)
         row["diff"] = round(row["sim_lap_time"] - row["real_lap_time"], 3)
+        row["drop_off"] = round(float(row["drop_off"]), 3)
         row["real_position"] = real_pos[code].get(n)
         row["sim_position"] = sim_pos[code].get(n)
         row["gap_to_real"] = round(float(sim_t[n] - real_t[n]), 3)

@@ -36,6 +36,8 @@ async def test_race_detail(client: AsyncClient):
     assert len(detail["drivers"]) == 21
     assert detail["compounds"] == ["SOFT", "MEDIUM", "HARD"]
     assert detail["estimated_compounds"] == []
+    life = detail["model"]["tyre_life"]
+    assert set(life) == {"SOFT", "MEDIUM", "HARD"} and life["SOFT"] < life["MEDIUM"] < life["HARD"]
 
 
 async def test_a_driver_with_no_laps_is_listed_but_cant_be_changed(client: AsyncClient):

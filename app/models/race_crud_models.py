@@ -65,6 +65,8 @@ class ModelNumbersOut(BaseModel):
     deg_per_lap: dict[str, float]
     compound_offset: dict[str, float]
     clean_lap_error: float
+    # Laps each dry compound usually lasts in this race; past that, every lap costs more than the one before
+    tyre_life: dict[str, int]
 
 
 class RaceDetailOut(BaseModel):
@@ -149,6 +151,8 @@ class LapRowOut(BaseModel):
     real_tyre_age: int | None
     sim_compound: str
     sim_tyre_age: int
+    # Seconds of the lap's tyre cost from running past the tyre's usual life (0 within it)
+    drop_off: float
     real_pit: Literal["in", "out"] | None
     sim_pit: Literal["in", "out"] | None
     held_by: str | None
